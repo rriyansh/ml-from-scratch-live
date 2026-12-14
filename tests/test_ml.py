@@ -1,0 +1,82 @@
+"""Independent numerical and edge-case checks for each estimator."""
+import unittest
+
+import numpy as np
+
+from ml import DecisionTreeClassifier, KMeans, LinearRegression, LogisticRegression
+from ml import accuracy, mse, precision_recall, silhouette_score
+from ml.logistic_regression import sigmoid
+
+
+class LinearTests(unittest.TestCase):
+    def test_ols_handles_rank_deficient_input(self):
+        column = np.linspace(-2, 2, 17)
+        X = np.column_stack((column, 2 * column))
+        y = 2 + 3 * column
+        model = LinearRegression().fit(X, y)
+        np.testing.assert_allclose(model.predict(X), y, atol=1e-12)
+
+    def test_gradient_descent_reduces_loss(self):
+        X = np.linspace(-1, 1, 21).reshape(-1, 1)
+        y = -1 + 2 * X[:, 0]
+        losses = []
+        model = LinearRegression(method="gd", epochs=150).fit(X, y, lambda _, loss, w: losses.append(loss))
+        self.assertLess(losses[-1], losses[0] / 100)
+        self.assertGreater(model.score(X, y), 0.999)
+
+
+class LogisticTests(unittest.TestCase):
+    def test_binary_predictions_and_loss(self):
+        X = np.array([[-2.0], [-1.0], [1.0], [2.0]])
+        y = np.array([0, 0, 1, 1])
+        model = LogisticRegression().fit(X, y)
+        np.testing.assert_array_equal(model.predict(X), y)
+        self.assertGreater(model.predict_proba(X)[-1], 0.95)
+
+    def test_extreme_logits_and_invalid_targets(self):
+        with np.errstate(over="raise"):
+            np.testing.assert_array_equal(sigmoid([-1000.0, 1000.0]), [0, 1])
+        with self.assertRaises(ValueError):
+            LogisticRegression().fit([[0], [1]], [0, 2])
+
+
+class ClusterTests(unittest.TestCase):
+    def test_two_separated_clusters(self):
+        X = np.array([[-4.0], [-3.0], [3.0], [4.0]])
+        model = KMeans(seed=12).fit(X)
+        np.testing.assert_allclose(np.sort(model.centers_.ravel()), [-3.5, 3.5])
+        self.assertEqual(model.score(X), -1)
+        self.assertGreater(silhouette_score(X, model.labels_), 0.8)
+
+    def test_fails_with_too_few_distinct_points(self):
+        with self.assertRaises(ValueError):
+            KMeans(clusters=2).fit([[1.0], [1.0]])
+
+
+class TreeTests(unittest.TestCase):
+    def test_numeric_split_predicts_text_labels(self):
+        X = [[-1], [0], [1], [2]]
+        y = ["cold", "cold", "hot", "hot"]
+        self.assertEqual(DecisionTreeClassifier(max_depth=1).fit(X, y).score(X, y), 1)
+
+    def test_depth_zero_returns_majority_label(self):
+        mdl = DecisionTreeClassifier(max_depth=0).fit([[0], [1], [2]], [0, 1, 1])
+        np.testing.assert_array_equal(mdl.predict([[0], [300]]), [1, 1])
+
+
+class MetricsTests(unittest.TestCase):
+    def test_regression_and_binary_metrics(self):
+        self.assertEqual(mse([0, 2], [2, 2]), 2)
+        self.assertEqual(accuracy([0, 0, 1, 1], [0, 1, 0, 1]), 0.5)
+        self.assertEqual(precision_recall([1, 1, 0, 0], [1, 0, 1, 1]), (1 / 3, 1 / 2))
+        self.assertEqual(precision_recall([0, 0], [0, 0]), (0.0, 0.0))
+
+    def test_silhouette_singleton_and_invalid_cluster_count(self):
+        X = [[0], [1], [10]]
+        self.assertAlmostEqual(silhouette_score(X, [0, 0, 1]), (0.9 + 8 / 9) / 3)
+        with self.assertRaises(ValueError):
+            silhouette_score(X, [0, 1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()
