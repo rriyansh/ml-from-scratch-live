@@ -1,53 +1,44 @@
-# ML from scratch, live
+# Tabular Model Audit
 
-Learn four classic machine learning algorithms in NumPy. Follow training in a plain terminal, then open the source and trace the same operations. No datasets to download and no scikit-learn dependency.
+Audit a numeric binary-classification CSV before investing in model tuning. One command compares a majority baseline, logistic regression, and a shallow decision tree on the same holdout, then writes a JSON receipt showing exactly what went into the comparison. Python and NumPy only.
 
-## Run
+## Quick start
 
 ```sh
 python -m pip install -r requirements.txt
-python demo.py
+python audit.py examples/support-escalation.csv --target escalated --output audit.json
 python -m unittest discover -v
 ```
 
-Use `python demo.py --interactive` to pause between models, or `--no-delay` to remove the intentional pause while rendering. The demo redraws the progress line in an interactive terminal and prints plain milestones if output is redirected. For each gradient-descent model it shows the initial parameters and then the new weights every ten epochs.
+The bundled CSV is synthetic support-ticket data, not customer data. It contains 48 rows, four groups of exact duplicate features, and an exported status that encodes the outcome. The default run holds out 12 rows, keeps each duplicate group together, excludes the status column after inspecting training rows, and reports zero groups crossing the split. Held-out macro-F1 on that example is 0.3333 for the majority baseline, 1.0000 for logistic regression, and 0.8333 for the decision tree. This is demonstration output, not a benchmark.
 
-## What the code computes
+For your own CSV:
 
-| Model | Working rule | What `score` returns |
-|---|---|---|
-| Linear regression | Minimize mean squared residuals with a least-squares solve or batch gradient descent | R² |
-| Logistic regression | Use a sigmoid to turn logits into 0/1 probabilities; update weights against binary cross-entropy | Accuracy |
-| K-means | Seed with k-means++, then alternate nearest-center assignment and arithmetic means | Negative within-cluster sum of squares |
-| Decision tree | Greedily split numeric features at observed boundaries to reduce weighted Gini impurity | Accuracy |
+```sh
+python audit.py tickets.csv --target escalated --exclude ticket_id --exclude resolved_at --seed 42
+```
 
-### Linear regression
+Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error.
 
-Add a column of ones to the feature matrix to learn an intercept, writing the result as A. OLS minimizes `||Aw − y||²`. The normal equation is `AᵀAw = Aᵀy`; the implementation solves the equation with `numpy.linalg.solve` on well-conditioned, full-rank designs. Forming `AᵀA` squares the condition number, so a direct `numpy.linalg.lstsq` solve handles unstable or rank-deficient inputs. The iterative alternative updates `w ← w − η · (2/n) Aᵀ(Aw − y)` each epoch.
+## How the audit works
 
-### Logistic regression
+1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.
+2. Group identical feature rows instead of letting duplicate examples land in both partitions. Split groups by class with a seeded permutation; actual row counts may differ from the requested fraction.
+3. Screen training data for binary columns that reproduce the label, including inverted encodings. Drop flagged columns, then check that the retained features still have no exact matches across partitions. The CLI refuses to report model scores if they do.
+4. Fit scaling using training averages and standard deviations only. Compare three models on the same holdout. The receipt includes row and class counts, features retained and excluded, accuracy, per-class precision/recall/F1, macro-F1, and a confusion matrix. Matrix rows are actual labels, columns are predictions, and order follows the report's `classes` array.
 
-For logit `z = Aw`, the positive-class probability is `p = 1/(1 + exp(−z))`. For binary y, the negative log likelihood equals `log(1 + exp((1 − 2y)z))`, computed using `logaddexp` to stay stable for large logits. The gradient averaged across rows is `Aᵀ(p − y)/n`. Classification thresholds the result at 0.5.
+## When to use it
 
-### K-means
+[AutoGluon Tabular](https://auto.gluon.ai/stable/tutorials/tabular/tabular-quick-start.html) is appropriate when you want automated model training across many model families. Scikit-learn offers a [majority-style baseline](https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html) and [pipelines](https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html) for training-time preprocessing. This project is narrower: a single local receipt for comparing simple models and checking two concrete leakage risks without configuring a pipeline or an AutoML run.
 
-After the first seeded random center, each new center is sampled with probability proportional to its squared distance to the nearest center already chosen. Each Lloyd step assigns points to their nearest center, then replaces each center with its cluster mean. An empty cluster is reseeded from a distant point. Given point i, the silhouette is `(b − a) / max(a, b)`: a is its average distance to its own cluster peers, and b is the minimum average distance to another cluster. Singletons contribute zero.
+A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
 
-### Decision tree
+## Migration from ML From Scratch Live
 
-Each node chooses the feature and split with the best reduction in `Gini = 1 − Σ p(c)²`, weighted by the left and right sample counts. We stop at pure leaves, the depth limit, or when no split improves impurity. Try `max_depth=0` and watch every prediction become the root majority label.
+The NumPy estimators and `python demo.py` lesson are still available. Start with the [algorithm notes](docs/algorithm-notes.md) if you want the math, or `audit.py` if you want to check a CSV. If an existing clone still uses the old repository name, update its Git remote:
 
-## Try changing one thing
+```sh
+git remote set-url origin https://github.com/rriyansh/tabular-model-audit.git
+```
 
-- Increase the linear model's learning rate and inspect the loss curve for signs of divergence.
-- Change the K-means seed and inspect cluster labels and inertia. Label numbers themselves do not carry meaning.
-- Compare a shallow tree and a deep tree on samples with flipped labels. Train and evaluate on different rows for a fair comparison.
-
-The included demo reports training metrics on tiny synthetic data, not benchmarks or expected performance on new data. These implementations favor readability over throughput. Scale numeric inputs before gradient descent; the silhouette calculation takes quadratic time in the number of rows.
-
-## Further reading
-
-- [ML From Scratch](https://github.com/eriklindernoren/ML-From-Scratch) illustrates small NumPy-native estimators.
-- [3Blue1Brown’s gradient descent lesson](https://www.3blue1brown.com/lessons/gradient-descent) explains how to read a learning curve.
-
-Licensed under MIT.
+MIT licensed.
