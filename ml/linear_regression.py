@@ -37,9 +37,13 @@ class LinearRegression:
         A = _design(_matrix(X))
         y = _target(y, len(A))
         if self.method == "normal":
-            # Direct least-squares solve yields the minimum-norm OLS solution
-            # without forming A.T @ A, which would square the condition number.
-            w = np.linalg.lstsq(A, y, rcond=None)[0]
+            # The normal equation squares the condition number. Fall back to
+            # a direct least-squares solve when the design is rank-deficient
+            # or sufficiently ill-conditioned that the equation is unstable.
+            if A.shape[0] >= A.shape[1] and np.linalg.cond(A) < 1e6:
+                w = np.linalg.solve(A.T @ A, A.T @ y)
+            else:
+                w = np.linalg.lstsq(A, y, rcond=None)[0]
         else:
             w = np.zeros(A.shape[1])
             for epoch in range(1, self.epochs + 1):
