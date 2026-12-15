@@ -12,7 +12,7 @@ import numpy as np
 from ml import DecisionTreeClassifier, LogisticRegression
 
 
-def load_table(text, target, exclusions):
+def _load_table(text, target, exclusions, group_by):
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
         headers = [name.strip() for name in next(reader)]
@@ -24,11 +24,15 @@ def load_table(text, target, exclusions):
         raise ValueError(f"target column {target!r} is missing")
     if target in exclusions or not set(exclusions) <= set(headers):
         raise ValueError("excluded columns must be present and cannot include the target")
-    features = [name for name in headers if name != target and name not in exclusions]
+    if group_by is not None and (group_by not in headers or group_by == target):
+        raise ValueError("group column must be present and cannot be the target")
+    features = [name for name in headers if name not in (target, group_by) and name not in exclusions]
     if not features:
         raise ValueError("at least one numeric feature is required")
     x_indices, label_index = [headers.index(name) for name in features], headers.index(target)
+    group_index = headers.index(group_by) if group_by is not None else None
     rows, labels = [], []
+    entities = [] if group_index is not None else None
     for record in reader:
         line = reader.line_num
         if len(record) != len(headers):
@@ -36,6 +40,11 @@ def load_table(text, target, exclusions):
         label = record[label_index].strip()
         if not label:
             raise ValueError(f"line {line}: target is empty")
+        if group_index is not None:
+            entity = record[group_index].strip()
+            if not entity:
+                raise ValueError(f"line {line}: group column {group_by!r} is empty")
+            entities.append(entity)
         values = []
         for name, column in zip(features, x_indices):
             try:
@@ -50,7 +59,13 @@ def load_table(text, target, exclusions):
     classes = sorted(set(labels))
     if len(classes) != 2:
         raise ValueError("target must contain exactly two distinct labels")
-    return np.asarray(rows), np.asarray([label == classes[1] for label in labels], dtype=int), features, classes
+    return (np.asarray(rows), np.asarray([label == classes[1] for label in labels], dtype=int),
+            features, classes, entities)
+
+
+def load_table(text, target, exclusions):
+    """Read numeric features and binary labels without an entity column."""
+    return _load_table(text, target, exclusions, None)[:4]
 
 
 def grouped_holdout(X, y, fraction, seed):
@@ -83,6 +98,82 @@ def grouped_holdout(X, y, fraction, seed):
             train.extend(label_groups[i])
     return (np.array(sorted(train)), np.array(sorted(holdout)),
             sum(len(group) > 1 for group in groups.values()))
+
+
+def entity_holdout(X, y, entities, fraction, seed):
+    """Split connected groups linked by entity or exact feature duplicates."""
+    if not 0 < fraction < 1:
+        raise ValueError("test fraction must be between 0 and 1")
+    if seed < 0:
+        raise ValueError("seed must be nonnegative")
+
+    parent = list(range(len(y)))
+    sizes = [1] * len(y)
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(i, j):
+        i, j = root(i), root(j)
+        if i == j:
+            return
+        if sizes[i] < sizes[j]:
+            i, j = j, i
+        parent[j] = i
+        sizes[i] += sizes[j]
+
+    first_entity, first_row = {}, {}
+    repeated_rows = set()
+    for i, (row, entity) in enumerate(zip(X, entities)):
+        join(i, first_entity.setdefault(entity, i))
+        key = tuple(row)
+        first = first_row.setdefault(key, i)
+        if first != i:
+            if y[first] != y[i]:
+                raise ValueError("identical feature rows have conflicting labels; review observations before auditing")
+            join(i, first)
+            repeated_rows.add(key)
+
+    components = {}
+    for i in range(len(y)):
+        components.setdefault(root(i), []).append(i)
+    groups = list(components.values())
+    counts = np.asarray([np.bincount(y[group], minlength=2) for group in groups])
+    represented = counts > 0
+    if (represented.sum(axis=0) < 2).any():
+        raise ValueError("entity and duplicate links leave too few independent groups to put each class in both partitions")
+
+    # Seed both holdout labels without taking the last training group of either.
+    # A mixed component is sufficient on its own; otherwise take a pure group from each class.
+    order = np.random.default_rng(seed).permutation(len(groups)).tolist()
+    totals = counts.sum(axis=0)
+    goal = totals * fraction
+
+    def cost(holdout):
+        return np.abs((holdout - goal) / totals).sum()
+
+    candidates = [{i} for i in order if represented[i].all()]
+    pure = [[i for i in order if represented[i, label] and not represented[i, 1 - label]]
+            for label in range(2)]
+    if all(pure):
+        candidates.append({min(pure[label], key=lambda i: abs(counts[i, label] - goal[label]))
+                           for label in range(2)})
+    chosen = min(candidates, key=lambda indexes: cost(counts[sorted(indexes)].sum(axis=0)))
+    held = counts[sorted(chosen)].sum(axis=0)
+
+    for i in order:
+        if i not in chosen:
+            candidate = held + counts[i]
+            if (candidate < totals).all() and cost(candidate) < cost(held):
+                held = candidate
+                chosen.add(i)
+
+    train = sorted(row for i, group in enumerate(groups) if i not in chosen for row in group)
+    holdout = sorted(row for i in chosen for row in groups[i])
+    return np.array(train), np.array(holdout), len(repeated_rows), len(groups)
 
 
 def label_copies(train_x, train_y):
@@ -120,9 +211,15 @@ def score(y, predicted, classes):
             "confusion_matrix": counts.tolist(), "per_class": per_class}
 
 
-def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42):
-    X, y, features, classes = load_table(csv_bytes.decode("utf-8-sig"), target, exclusions)
-    train, test, duplicate_groups = grouped_holdout(X, y, test_fraction, seed)
+def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42, *, group_by=None):
+    X, y, features, classes, entities = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by)
+    split_details = {"strategy": "seeded_class_stratified_exact_feature_groups"}
+    if entities is None:
+        train, test, duplicate_groups = grouped_holdout(X, y, test_fraction, seed)
+    else:
+        train, test, duplicate_groups, components = entity_holdout(X, y, entities, test_fraction, seed)
+        split_details = {"strategy": "seeded_entity_and_exact_feature_groups",
+                         "group_column": group_by, "connected_groups": components}
     suspected = label_copies(X[train], y[train])
     keep = [i for i in range(len(features)) if i not in suspected]
     if not keep:
@@ -143,7 +240,7 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42)
         "schema_version": 1, "input_sha256": hashlib.sha256(csv_bytes).hexdigest(),
         "target": target, "classes": classes, "seed": seed, "target_holdout_fraction": test_fraction,
         "rows": {"total": len(y), "training": len(train), "holdout": len(test)},
-        "split": {"strategy": "seeded_class_stratified_exact_feature_groups",
+        "split": {**split_details,
                   "duplicate_groups": duplicate_groups, "identical_feature_groups_crossing": len(crossings),
                   "training_per_class": dict(zip(classes, np.bincount(y[train], minlength=2).tolist())),
                   "holdout_per_class": dict(zip(classes, np.bincount(y[test], minlength=2).tolist()))},
@@ -159,6 +256,8 @@ def main(argv=None):
     parser.add_argument("csv", help="CSV path, or - for standard input")
     parser.add_argument("--target", required=True, help="binary outcome column")
     parser.add_argument("--exclude", action="append", default=[], help="skip a feature column; repeat as needed")
+    parser.add_argument("--group-by", metavar="COLUMN",
+                        help="keep rows sharing this entity ID or identical features in one partition")
     parser.add_argument("--holdout", type=float, default=0.25, help="approximate holdout fraction (0 to 1)")
     parser.add_argument("--seed", type=int, default=42, help="nonnegative split seed")
     parser.add_argument("--output", type=Path, help="write the JSON receipt to a file rather than standard output")
@@ -173,7 +272,7 @@ def main(argv=None):
         parser.error("--min-macro-f1 must be a finite number from 0 to 1")
     try:
         data = sys.stdin.buffer.read() if args.csv == "-" else Path(args.csv).read_bytes()
-        receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed)
+        receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by)
         gate = None
         if args.min_macro_f1 is not None:
             model = args.gate_model or "logistic_regression"
