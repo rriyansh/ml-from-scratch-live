@@ -162,10 +162,25 @@ def main(argv=None):
     parser.add_argument("--holdout", type=float, default=0.25, help="approximate holdout fraction (0 to 1)")
     parser.add_argument("--seed", type=int, default=42, help="nonnegative split seed")
     parser.add_argument("--output", type=Path, help="write the JSON receipt to a file rather than standard output")
+    parser.add_argument("--min-macro-f1", type=float, metavar="SCORE",
+                        help="require holdout macro F1 at least SCORE (0–1); exit 1 on a miss")
+    parser.add_argument("--gate-model", choices=("logistic_regression", "decision_tree", "majority"),
+                        help="model to gate with --min-macro-f1 (default: logistic_regression)")
     args = parser.parse_args(argv)
+    if args.gate_model is not None and args.min_macro_f1 is None:
+        parser.error("--gate-model requires --min-macro-f1")
+    if args.min_macro_f1 is not None and not 0 <= args.min_macro_f1 <= 1:
+        parser.error("--min-macro-f1 must be a finite number from 0 to 1")
     try:
         data = sys.stdin.buffer.read() if args.csv == "-" else Path(args.csv).read_bytes()
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed)
+        gate = None
+        if args.min_macro_f1 is not None:
+            model = args.gate_model or "logistic_regression"
+            measured = receipt["metrics"][model]["macro_f1"]
+            gate = {"model": model, "minimum_macro_f1": args.min_macro_f1,
+                    "measured_macro_f1": measured, "passed": measured >= args.min_macro_f1}
+            receipt["quality_gate"] = gate
         result = json.dumps(receipt, indent=2, allow_nan=False) + "\n"
         if args.output:
             try:
@@ -175,9 +190,14 @@ def main(argv=None):
                 raise ValueError(f"refusing to overwrite existing output: {args.output}") from exc
         else:
             sys.stdout.write(result)
+        if gate is not None and not gate["passed"]:
+            print(f"audit: {model} macro F1 {measured:.6g} is below {args.min_macro_f1:.6g}",
+                  file=sys.stderr)
+            return 1
+        return 0
     except (OSError, ValueError, csv.Error) as exc:
         parser.exit(2, f"audit: {exc}\n")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

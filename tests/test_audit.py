@@ -99,6 +99,43 @@ class AuditTests(unittest.TestCase):
                     self.assertIn("refusing to overwrite existing output", stderr.getvalue())
                     self.assertEqual(existing.read_bytes(), expected)
 
+    def test_quality_gate_preserves_receipt_on_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.csv"
+            output = Path(folder) / "out.json"
+            source.write_bytes(INPUT)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                status = main([str(source), "--target", "target", "--output", str(output),
+                               "--gate-model", "majority", "--min-macro-f1", "1"])
+            gate = json.loads(output.read_text())["quality_gate"]
+            self.assertEqual(gate["model"], "majority")
+            self.assertEqual(gate["minimum_macro_f1"], 1)
+            self.assertFalse(gate["passed"])
+            self.assertLess(gate["measured_macro_f1"], 1)
+            self.assertIn("is below", stderr.getvalue())
+            self.assertEqual(status, 1)
+
+    def test_quality_gate_accepts_threshold_equality(self):
+        stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")
+        output = io.StringIO()
+        threshold = str(build_receipt(INPUT, "target")["metrics"]["logistic_regression"]["macro_f1"])
+        with patch("sys.stdin", stream), contextlib.redirect_stdout(output):
+            status = main(["-", "--target", "target", "--min-macro-f1", threshold])
+        gate = json.loads(output.getvalue())["quality_gate"]
+        self.assertEqual(gate["model"], "logistic_regression")
+        self.assertEqual(gate["measured_macro_f1"], gate["minimum_macro_f1"])
+        self.assertTrue(gate["passed"])
+        self.assertEqual(status, 0)
+
+    def test_quality_gate_rejects_invalid_threshold_or_orphaned_model(self):
+        for args in (["--min-macro-f1", "nan"], ["--min-macro-f1", "1.01"],
+                     ["--min-macro-f1", "-0.01"], ["--gate-model", "majority"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    main(["unused.csv", "--target", "target", *args])
+                self.assertEqual(exc.exception.code, 2)
+
     def test_cli_invalid_schema_exits_nonzero(self):
         stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")
         stderr = io.StringIO()
