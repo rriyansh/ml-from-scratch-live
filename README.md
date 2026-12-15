@@ -28,6 +28,11 @@ python audit.py examples/support-escalation.csv --target escalated --min-macro-f
 
 The default gate checks logistic regression. Use `--gate-model` to select another model. The command still writes or prints the JSON receipt if the quality gate fails and exits with code 1, so CI can keep the evidence.
 
+To keep a failed gate's evidence in GitHub Actions, give the gate a new output
+filename and upload that receipt in a separate `if: always()` step. Preserve the
+audit's exit code: exit 1 leaves a usable receipt for an unmet threshold;
+exit 2 means the input was invalid or the receipt could not be written.
+
 A high raw score is less useful if a majority baseline scores almost as well.
 Use `--min-macro-f1-gain` for an absolute improvement over that baseline on the
 same holdout. In this example, both the raw score and the gain must pass:
