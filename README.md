@@ -28,6 +28,16 @@ python audit.py examples/support-escalation.csv --target escalated --min-macro-f
 
 The default gate checks logistic regression. Use `--gate-model` to select another model. The command still writes or prints the JSON receipt if the quality gate fails and exits with code 1, so CI can keep the evidence.
 
+### Keep customer or entity rows together
+
+For observations of the same customers, households, or devices, pass the ID column explicitly:
+
+```sh
+python audit.py tickets.csv --target escalated --group-by customer_id --holdout 0.25
+```
+
+This keeps shared IDs and exact-feature duplicates together, including duplicate links between different IDs. The ID column is not a model feature, and only the column name and combined group count appear in the split report, not ID values. IDs are trimmed, matched exactly, and must not be blank. The holdout is approximate: connected groups cannot be broken, and both partitions must contain both labels. If that is impossible, the command exits with code 2 rather than reporting a misleading score. Omit the flag to keep the original duplicate-only split.
+
 ## How the audit works
 
 1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.
@@ -39,7 +49,7 @@ The default gate checks logistic regression. Use `--gate-model` to select anothe
 
 [AutoGluon Tabular](https://auto.gluon.ai/stable/tutorials/tabular/tabular-quick-start.html) is appropriate when you want automated model training across many model families. Scikit-learn offers a [majority-style baseline](https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html) and [pipelines](https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html) for training-time preprocessing. This project is narrower: a single local receipt for comparing simple models and checking two concrete leakage risks without configuring a pipeline or an AutoML run.
 
-A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
+A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows unless you provide their ID column, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
 
 ## Optional terminal walkthrough
 

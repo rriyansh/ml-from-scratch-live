@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from audit import build_receipt, grouped_holdout, label_copies, main, scale_from_train, score
+from audit import build_receipt, entity_holdout, grouped_holdout, label_copies, main, scale_from_train, score
 
 
 INPUT = b"""x, count, post_status, target
@@ -37,6 +37,52 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(set(result["metrics"]), {"majority", "logistic_regression", "decision_tree"})
         for details in result["metrics"].values():
             self.assertEqual(sum(map(sum, details["confusion_matrix"])), result["rows"]["holdout"])
+
+    def test_entity_split_keeps_transitive_feature_duplicates_together(self):
+        X = np.array([[0], [1], [1], [2], [3], [4], [5], [6]])
+        y = np.array([0, 1, 1, 0, 0, 1, 0, 1])
+        entities = ["a", "a", "b", "b", "c", "c", "d", "d"]
+        for seed in range(10):
+            train, holdout, repeats, groups = entity_holdout(X, y, entities, 0.25, seed)
+            again = entity_holdout(X, y, entities, 0.25, seed)
+            np.testing.assert_array_equal(train, again[0])
+            np.testing.assert_array_equal(holdout, again[1])
+            self.assertEqual((repeats, groups), (1, 3))
+            self.assertFalse(set(X[train, 0]) & set(X[holdout, 0]))
+            self.assertFalse({entities[i] for i in train} & {entities[i] for i in holdout})
+            self.assertEqual(set(y[train]), {0, 1})
+            self.assertEqual(set(y[holdout]), {0, 1})
+            self.assertEqual(sorted([*train, *holdout]), list(range(8)))
+
+    def test_entity_split_supports_pure_groups_and_rejects_impossible_splits(self):
+        X = np.arange(8).reshape(-1, 1)
+        y = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+        train, holdout, _, _ = entity_holdout(X, y, list("aabbccdd"), 0.5, 42)
+        self.assertEqual(set(y[train]), {0, 1})
+        self.assertEqual(set(y[holdout]), {0, 1})
+        with self.assertRaisesRegex(ValueError, "too few independent groups"):
+            entity_holdout(X, y, list("aaaaccdd"), 0.5, 42)
+        with self.assertRaisesRegex(ValueError, "conflicting labels"):
+            entity_holdout(np.zeros((8, 1)), y, list("aabbccdd"), 0.5, 42)
+
+    def test_cli_entity_ids_are_excluded_and_not_written_to_receipt(self):
+        counts = b"x,account,target\n0,private-a,no\n1,private-a,yes\n2,private-b,no\n3,private-b,yes\n4,private-c,no\n5,private-c,yes\n"
+        stream = io.TextIOWrapper(io.BytesIO(counts), encoding="utf-8")
+        output = io.StringIO()
+        with patch("sys.stdin", stream), contextlib.redirect_stdout(output):
+            status = main(["-", "--target", "target", "--group-by", "account"])
+        self.assertEqual(status, 0)
+        self.assertNotIn("private-", output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["features"]["used"], ["x"])
+        self.assertEqual(report["split"]["group_column"], "account")
+        self.assertEqual(report["split"]["connected_groups"], 3)
+        self.assertEqual(report["split"]["strategy"], "seeded_entity_and_exact_feature_groups")
+        with self.assertRaisesRegex(ValueError, "is empty"):
+            build_receipt(counts.replace(b"private-a", b" "), "target", group_by="account")
+        for disallowed in ("missing", "target"):
+            with self.subTest(group_by=disallowed), self.assertRaisesRegex(ValueError, "group column"):
+                build_receipt(counts, "target", group_by=disallowed)
 
     def test_inverse_label_encoding_and_constant_are_distinguished(self):
         X = np.array([[0, 8, 5], [1, 6, 5], [0, 8, 5], [1, 6, 5]])
