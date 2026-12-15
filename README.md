@@ -28,6 +28,18 @@ python audit.py examples/support-escalation.csv --target escalated --min-macro-f
 
 The default gate checks logistic regression. Use `--gate-model` to select another model. The command still writes or prints the JSON receipt if the quality gate fails and exits with code 1, so CI can keep the evidence.
 
+A high raw score is less useful if a majority baseline scores almost as well.
+Use `--min-macro-f1-gain` for an absolute improvement over that baseline on the
+same holdout. In this example, both the raw score and the gain must pass:
+
+```sh
+python audit.py examples/support-escalation.csv --target escalated --min-macro-f1 0.8 --min-macro-f1-gain 0.10
+```
+
+A gain of 0.10 means 0.10 macro-F1 points, not a 10 percent relative increase.
+The quality-gate receipt includes the baseline score and the measured and
+required gains when the gain gate is enabled.
+
 ### Keep customer or entity rows together
 
 For observations of the same customers, households, or devices, pass the ID column explicitly:
