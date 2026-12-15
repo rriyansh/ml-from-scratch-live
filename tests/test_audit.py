@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -79,6 +81,23 @@ class AuditTests(unittest.TestCase):
         with patch("sys.stdin", stream), contextlib.redirect_stdout(output):
             main(["-", "--target", "target", "--seed", "12"])
         self.assertEqual(json.loads(output.getvalue())["seed"], 12)
+
+    def test_cli_creates_receipt_but_preserves_existing_paths(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.csv"
+            output = Path(folder) / "out.json"
+            source.write_bytes(INPUT)
+            main([str(source), "--target", "target", "--output", str(output)])
+            receipt = output.read_bytes()
+            self.assertEqual(json.loads(receipt)["schema_version"], 1)
+            for existing, expected in ((source, INPUT), (output, receipt)):
+                stderr = io.StringIO()
+                with self.subTest(existing=existing), contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exc:
+                        main([str(source), "--target", "target", "--output", str(existing)])
+                    self.assertEqual(exc.exception.code, 2)
+                    self.assertIn("refusing to overwrite existing output", stderr.getvalue())
+                    self.assertEqual(existing.read_bytes(), expected)
 
     def test_cli_invalid_schema_exits_nonzero(self):
         stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")

@@ -168,7 +168,11 @@ def main(argv=None):
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed)
         result = json.dumps(receipt, indent=2, allow_nan=False) + "\n"
         if args.output:
-            args.output.write_text(result, encoding="utf-8")
+            try:
+                with args.output.open("x", encoding="utf-8") as handle:
+                    handle.write(result)
+            except FileExistsError as exc:
+                raise ValueError(f"refusing to overwrite existing output: {args.output}") from exc
         else:
             sys.stdout.write(result)
     except (OSError, ValueError, csv.Error) as exc:
