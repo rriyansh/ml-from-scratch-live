@@ -1,21 +1,48 @@
 # Tabular Model Audit
 
-Compare a majority baseline, logistic regression, and a shallow decision tree on the same numeric binary-classification holdout. The audit records what was split and what was removed, so a high score can be investigated instead of taken at face value.
+Audit a numeric binary-classification CSV before investing in model tuning. One command compares a majority baseline, logistic regression, and a shallow decision tree on the same holdout, then writes a JSON receipt showing exactly what went into the comparison. Python and NumPy only.
 
-## Start with the right revision
+## Quick start
 
-The default branch currently contains this landing README. The CSV workflow and its sample data are in the [audit revision](https://github.com/rriyansh/tabular-model-audit/tree/de3484ab108b004e467f5d7d2a5738eb04aa7394); the standalone algorithms, terminal walkthrough, and learning notes are being reviewed separately.
-
-To try the audited workflow without waiting for those branches to be integrated:
-
-~~~sh
-git clone https://github.com/rriyansh/tabular-model-audit.git
-cd tabular-model-audit
-git switch --detach de3484ab108b004e467f5d7d2a5738eb04aa7394
-python -m pip install numpy
+```sh
+python -m pip install -r requirements.txt
 python audit.py examples/support-escalation.csv --target escalated --output audit.json
-~~~
+python -m unittest discover -v
+```
 
-The bundled rows are synthetic. For a different dataset, pass a CSV with exactly two nonempty target labels and finite numeric features. Repeat `--exclude` for IDs, free text, and columns unavailable at prediction time. The receipt records the file digest and split seed, excluded columns, and model scores on the same holdout. In the confusion matrices, rows are actual labels and columns are predictions.
+The bundled CSV is synthetic support-ticket data, not customer data. It contains 48 rows, four groups of exact duplicate features, and an exported status that encodes the outcome. The default run holds out 12 rows, keeps each duplicate group together, excludes the status column after inspecting training rows, and reports zero groups crossing the split. Held-out macro-F1 on that example is 0.3333 for the majority baseline, 1.0000 for logistic regression, and 0.8333 for the decision tree. This is demonstration output, not a benchmark.
 
-Exact duplicate checks and binary label-copy checks do not detect all leakage. Use entity-based or time-based evaluation if rows from the same customer or period should stay together.
+For your own CSV:
+
+```sh
+python audit.py tickets.csv --target escalated --exclude ticket_id --exclude resolved_at --seed 42
+```
+
+Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error. Use a fresh output path for each run; the CLI will not overwrite an existing file.
+
+## Optional CI quality gate
+
+```sh
+python audit.py examples/support-escalation.csv --target escalated --min-macro-f1 0.8
+```
+
+The default gate checks logistic regression. Use `--gate-model` to select another model. The command still writes or prints the JSON receipt if the quality gate fails and exits with code 1, so CI can keep the evidence.
+
+## How the audit works
+
+1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.
+2. Group identical feature rows instead of letting duplicate examples land in both partitions. Split groups by class with a seeded permutation; actual row counts may differ from the requested fraction.
+3. Screen training data for binary columns that reproduce the label, including inverted encodings. Drop flagged columns, then check that the retained features still have no exact matches across partitions. The CLI refuses to report model scores if they do.
+4. Fit scaling using training averages and standard deviations only. Compare three models on the same holdout. The receipt includes row and class counts, features retained and excluded, accuracy, per-class precision/recall/F1, macro-F1, and a confusion matrix. Matrix rows are actual labels, columns are predictions, and order follows the report's `classes` array.
+
+## When to use it
+
+[AutoGluon Tabular](https://auto.gluon.ai/stable/tutorials/tabular/tabular-quick-start.html) is appropriate when you want automated model training across many model families. Scikit-learn offers a [majority-style baseline](https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html) and [pipelines](https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html) for training-time preprocessing. This project is narrower: a single local receipt for comparing simple models and checking two concrete leakage risks without configuring a pipeline or an AutoML run.
+
+A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
+
+## Optional terminal walkthrough
+
+Run `python demo.py --no-delay` to watch the NumPy estimators on tiny synthetic datasets. This demo is separate from the CSV audit. The [algorithm notes](docs/algorithm-notes.md) cover the math and the interpretation of each score.
+
+MIT licensed.
