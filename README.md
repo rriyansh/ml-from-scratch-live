@@ -18,7 +18,15 @@ For your own CSV:
 python audit.py tickets.csv --target escalated --exclude ticket_id --exclude resolved_at --seed 42
 ```
 
-Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error.
+Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error. Use a fresh output path for each run; the CLI will not overwrite an existing file.
+
+## Optional CI quality gate
+
+```sh
+python audit.py examples/support-escalation.csv --target escalated --min-macro-f1 0.8
+```
+
+The default gate checks logistic regression. Use `--gate-model` to select another model. The command still writes or prints the JSON receipt if the quality gate fails and exits with code 1, so CI can keep the evidence.
 
 ## How the audit works
 
@@ -33,12 +41,8 @@ Standard output is JSON unless you pass `--output`. Use `-` instead of a filenam
 
 A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
 
-## Migration from ML From Scratch Live
+## Optional terminal walkthrough
 
-The NumPy estimators and `python demo.py` lesson are still available. Start with the [algorithm notes](docs/algorithm-notes.md) if you want the math, or `audit.py` if you want to check a CSV. If an existing clone still uses the old repository name, update its Git remote:
-
-```sh
-git remote set-url origin https://github.com/rriyansh/tabular-model-audit.git
-```
+Run `python demo.py --no-delay` to watch the NumPy estimators on tiny synthetic datasets. This demo is separate from the CSV audit. The [algorithm notes](docs/algorithm-notes.md) cover the math and the interpretation of each score.
 
 MIT licensed.

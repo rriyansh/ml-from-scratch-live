@@ -1,0 +1,59 @@
+"""NumPy metrics with explicit shape and input validation."""
+import numpy as np
+
+
+def _pair(y, predictions):
+    y, predictions = np.asarray(y), np.asarray(predictions)
+    if y.ndim != 1 or y.shape != predictions.shape or not y.size:
+        raise ValueError("inputs must have equal, nonempty one-dimensional shapes")
+    return y, predictions
+
+
+def mse(y, predictions):
+    y, predictions = _pair(y, predictions)
+    return float(np.mean((y.astype(float) - predictions.astype(float)) ** 2))
+
+
+def accuracy(y, predictions):
+    y, predictions = _pair(y, predictions)
+    return float(np.mean(y == predictions))
+
+
+def precision_recall(y, predictions, positive=1):
+    y, predictions = _pair(y, predictions)
+    true = y == positive
+    called = predictions == positive
+    tp = np.count_nonzero(true & called)
+    p, r = np.count_nonzero(called), np.count_nonzero(true)
+    return (tp / p if p else 0.0, tp / r if r else 0.0)
+
+
+def precision(y, predictions, positive=1):
+    return precision_recall(y, predictions, positive)[0]
+
+
+def recall(y, predictions, positive=1):
+    return precision_recall(y, predictions, positive)[1]
+
+
+def silhouette_score(X, labels):
+    """Mean Euclidean silhouette; singleton clusters contribute zero."""
+    X, labels = np.asarray(X, dtype=float), np.asarray(labels)
+    if X.ndim != 2 or labels.shape != (len(X),) or not np.isfinite(X).all():
+        raise ValueError("expected finite feature rows and one label per row")
+    groups, inverse = np.unique(labels, return_inverse=True)
+    if not 2 <= len(groups) < len(X):
+        raise ValueError("silhouette requires 2 to n-1 clusters")
+    masks = [inverse == group for group in range(len(groups))]
+    totals = 0.0
+    for i, row in enumerate(X):
+        own = masks[inverse[i]].copy()
+        own[i] = False
+        if not own.any():
+            continue
+        distances = np.linalg.norm(X - row, axis=1)
+        a = distances[own].mean()
+        b = min(distances[mask].mean() for j, mask in enumerate(masks) if j != inverse[i])
+        scale = max(a, b)
+        totals += (b - a) / scale if scale else 0.0
+    return float(totals / len(X))
