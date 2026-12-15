@@ -111,6 +111,17 @@ class AuditTests(unittest.TestCase):
         self.assertAlmostEqual(r["macro_f1"], (0.8 + 2 / 3) / 2)
         self.assertEqual(r["per_class"]["yes"]["support"], 2)
 
+    def test_blank_data_lines_keep_metrics_and_physical_line_numbers(self):
+        spaced = INPUT.replace(b"1,1,10,no\n", b"1,1,10,no\n\n", 1) + b"\n"
+        original = build_receipt(INPUT, "target")
+        candidate = build_receipt(spaced, "target")
+        self.assertNotEqual(original.pop("input_sha256"), candidate.pop("input_sha256"))
+        self.assertEqual(original, candidate)
+
+        malformed = b"x,target\n1,no\n\n2,no,extra\n"
+        with self.assertRaisesRegex(ValueError, "line 4: expected 2 fields"):
+            build_receipt(malformed, "target")
+
     def test_rejects_invalid_csv(self):
         for data, message in [
             (b"x,x,target\n1,2,no", "unique"),
