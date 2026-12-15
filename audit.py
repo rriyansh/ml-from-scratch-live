@@ -34,6 +34,8 @@ def _load_table(text, target, exclusions, group_by):
     rows, labels = [], []
     entities = [] if group_index is not None else None
     for record in reader:
+        if not record:
+            continue
         line = reader.line_num
         if len(record) != len(headers):
             raise ValueError(f"line {line}: expected {len(headers)} fields, got {len(record)}")
