@@ -174,9 +174,40 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(gate["passed"])
         self.assertEqual(status, 0)
 
+    def test_gain_gate_adds_matched_baseline_to_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.csv"
+            source.write_bytes(INPUT)
+            for threshold, expected in (("0", 0), ("0.1", 1)):
+                with self.subTest(threshold=threshold):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        status = main([str(source), "--target", "target", "--gate-model", "majority",
+                                       "--min-macro-f1", "0", "--min-macro-f1-gain", threshold])
+                    report = json.loads(stdout.getvalue())
+                    gate = report["quality_gate"]
+                    self.assertEqual(gate["majority_macro_f1"], report["metrics"]["majority"]["macro_f1"])
+                    self.assertEqual(gate["measured_macro_f1_gain"], 0)
+                    self.assertEqual(gate["minimum_macro_f1_gain"], float(threshold))
+                    self.assertEqual(gate["passed"], expected == 0)
+                    self.assertEqual(status, expected)
+                    self.assertEqual("gain over majority" in stderr.getvalue(), expected == 1)
+
+    def test_gain_gate_works_without_an_absolute_threshold(self):
+        stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")
+        output = io.StringIO()
+        with patch("sys.stdin", stream), contextlib.redirect_stdout(output):
+            status = main(["-", "--target", "target", "--min-macro-f1-gain", "0"])
+        gate = json.loads(output.getvalue())["quality_gate"]
+        self.assertEqual(gate["model"], "logistic_regression")
+        self.assertNotIn("minimum_macro_f1", gate)
+        self.assertEqual(gate["measured_macro_f1_gain"], gate["measured_macro_f1"] - gate["majority_macro_f1"])
+        self.assertEqual(status, 0)
+
     def test_quality_gate_rejects_invalid_threshold_or_orphaned_model(self):
         for args in (["--min-macro-f1", "nan"], ["--min-macro-f1", "1.01"],
-                     ["--min-macro-f1", "-0.01"], ["--gate-model", "majority"]):
+                     ["--min-macro-f1", "-0.01"], ["--min-macro-f1-gain", "inf"],
+                     ["--min-macro-f1-gain", "-0.01"], ["--gate-model", "majority"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as exc:
                     main(["unused.csv", "--target", "target", *args])
