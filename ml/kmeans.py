@@ -1,0 +1,67 @@
+"""Lloyd clustering with seeded k-means++ initialization."""
+import numpy as np
+
+from .linear_regression import _matrix
+
+
+def _dist2(X, centers):
+    delta = X[:, None, :] - centers[None, :, :]
+    return np.sum(delta * delta, axis=2)
+
+
+class KMeans:
+    """Use one seeded initialization; score is negative sum of squared distances."""
+
+    def __init__(self, clusters=2, max_iter=100, tolerance=1e-6, seed=0):
+        if type(clusters) is not int or type(max_iter) is not int or min(clusters, max_iter) < 1:
+            raise ValueError("clusters and max_iter must be positive integers")
+        if not np.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("tolerance must be finite and nonnegative")
+        self.clusters, self.max_iter, self.tolerance, self.seed = clusters, max_iter, tolerance, seed
+        self.centers_ = None
+
+    def fit(self, X, callback=None):
+        X = _matrix(X)
+        if len(np.unique(X, axis=0)) < self.clusters:
+            raise ValueError("clusters cannot exceed the number of distinct rows")
+        rng = np.random.default_rng(self.seed)
+        centers = [X[rng.integers(len(X))]]
+        while len(centers) < self.clusters:
+            nearest = _dist2(X, np.asarray(centers)).min(axis=1)
+            centers.append(X[rng.choice(len(X), p=nearest / nearest.sum())])
+        centers = np.asarray(centers)
+        for iteration in range(1, self.max_iter + 1):
+            distances = _dist2(X, centers)
+            labels = distances.argmin(axis=1)
+            nearest = distances.min(axis=1)
+            updated = centers.copy()
+            for j in range(self.clusters):
+                members = X[labels == j]
+                if len(members):
+                    updated[j] = members.mean(axis=0)
+                else:
+                    farthest = nearest.argmax()
+                    updated[j] = X[farthest]
+                    nearest[farthest] = -1
+            shift = np.abs(updated - centers).max()
+            centers = updated
+            if callback is not None:
+                callback(iteration, float(_dist2(X, centers).min(axis=1).sum()), centers.copy())
+            if shift <= self.tolerance:
+                break
+        self.centers_ = centers
+        self.labels_ = self.predict(X)
+        self.inertia_ = -self.score(X)
+        return self
+
+    def _distances(self, X):
+        X = _matrix(X)
+        if self.centers_ is None or self.centers_.shape[1] != X.shape[1]:
+            raise ValueError("fit the model and provide the training feature count")
+        return _dist2(X, self.centers_)
+
+    def predict(self, X):
+        return self._distances(X).argmin(axis=1)
+
+    def score(self, X, y=None):
+        return -float(self._distances(X).min(axis=1).sum())
