@@ -2,6 +2,12 @@
 
 Audit a numeric binary-classification CSV before investing in model tuning. One command compares a majority baseline, logistic regression, and a shallow decision tree on the same holdout, then writes a JSON receipt showing exactly what went into the comparison. Python and NumPy only.
 
+## Technology stack
+
+- **Models:** Python and NumPy implement the majority baseline, logistic regression, and shallow decision tree. No pandas or scikit-learn dependency.
+- **Inputs and outputs:** The standard-library CLI reads CSV files or standard input and emits JSON audit receipts for review or CI.
+- **Verification:** Python `unittest` exercises model and CLI behavior. The quality-gate exit codes work in GitHub Actions or any CI runner.
+
 ## Quick start
 
 ```sh
