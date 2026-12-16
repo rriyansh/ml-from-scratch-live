@@ -45,6 +45,8 @@ A gain of 0.10 means 0.10 macro-F1 points, not a 10 percent relative increase.
 The quality-gate receipt includes the baseline score and the measured and
 required gains when the gain gate is enabled.
 
+Use `--min-class-recall` if missing either class is unacceptable, even when aggregate metrics pass. For example, `--min-class-recall 0.60` requires the selected model to detect at least 60% of the holdout examples within each class. The gate records each measured recall and can be combined with either macro-F1 gate.
+
 ### Keep customer or entity rows together
 
 For observations of the same customers, households, or devices, pass the ID column explicitly:
