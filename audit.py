@@ -5,14 +5,16 @@ import hashlib
 import io
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+import re
 
 import numpy as np
 
 from ml import DecisionTreeClassifier, LogisticRegression
 
 
-def _load_table(text, target, exclusions, group_by):
+def _load_table(text, target, exclusions, group_by, time_column=None):
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
         headers = [name.strip() for name in next(reader)]
@@ -28,11 +30,15 @@ def _load_table(text, target, exclusions, group_by):
         raise ValueError("excluded columns must be present and cannot include the target")
     if group_by is not None and (group_by not in headers or group_by == target):
         raise ValueError("group column must be present and cannot be the target")
-    features = [name for name in headers if name not in (target, group_by) and name not in exclusions]
+    if time_column is not None and (time_column not in headers or time_column in (target, group_by)):
+        raise ValueError("time column must be present and distinct from the target and group columns")
+    features = [name for name in headers if name not in (target, group_by, time_column) and name not in exclusions]
     if not features:
         raise ValueError("at least one numeric feature is required")
     x_indices, label_index = [headers.index(name) for name in features], headers.index(target)
     group_index = headers.index(group_by) if group_by is not None else None
+    time_index = headers.index(time_column) if time_column is not None else None
+    timestamps = [] if time_index is not None else None
     rows, labels = [], []
     entities = [] if group_index is not None else None
     while True:
@@ -55,6 +61,11 @@ def _load_table(text, target, exclusions, group_by):
             if not entity:
                 raise ValueError(f"line {line}: group column {group_by!r} is empty")
             entities.append(entity)
+        if time_index is not None:
+            try:
+                timestamps.append(parse_timestamp(record[time_index].strip()))
+            except (ValueError, OverflowError) as exc:
+                raise ValueError(f"line {line}: time column {time_column!r} requires an ISO-8601 date or timestamp") from exc
         values = []
         for name, column in zip(features, x_indices):
             try:
@@ -70,7 +81,7 @@ def _load_table(text, target, exclusions, group_by):
     if len(classes) != 2:
         raise ValueError("target must contain exactly two distinct labels")
     return (np.asarray(rows), np.asarray([label == classes[1] for label in labels], dtype=int),
-            features, classes, entities)
+            features, classes, entities, timestamps)
 
 
 def load_table(text, target, exclusions):
@@ -186,6 +197,56 @@ def entity_holdout(X, y, entities, fraction, seed):
     return np.array(train), np.array(holdout), len(repeated_rows), len(groups)
 
 
+def parse_timestamp(value):
+    """Accept ISO dates or timestamps, treating zone-less values as UTC."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?", value):
+        raise ValueError("expected ISO-8601 date or timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def temporal_holdout(timestamps, y, fraction):
+    """Pick the nearest chronological cut that keeps ties intact and both classes present."""
+    order = sorted(range(len(y)), key=timestamps.__getitem__)
+    totals = np.bincount(y, minlength=2)
+    earlier = np.cumsum(np.eye(2, dtype=int)[y[order]], axis=0)
+    cuts = [i for i in range(1, len(order))
+            if timestamps[order[i - 1]] < timestamps[order[i]]
+            and (earlier[i - 1] > 0).all() and (earlier[i - 1] < totals).all()]
+    if not cuts:
+        raise ValueError("no chronological split keeps equal timestamps together and both labels on each side")
+    cut = min(cuts, key=lambda i: abs(len(order) - i - len(order) * fraction))
+    return np.asarray(sorted(order[:cut])), np.asarray(sorted(order[cut:])), timestamps[order[cut - 1]], timestamps[order[cut]]
+
+
+def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, threshold, seed):
+    """Check cross-split pairs only, using a deterministic bounded sample when needed."""
+    # Limit both the number of pairs and total feature-distance work.
+    budget = min(50_000, max(1, 2_000_000 // train_x.shape[1]))
+    population = len(train) * len(test)
+    sample_size = min(population, budget)
+    sampled = (np.arange(population) if sample_size == population
+               else np.sort(np.random.default_rng(seed).choice(population, size=sample_size, replace=False, shuffle=False)))
+    flags, examples = 0, []
+    block_size = min(512, max(1, 32_768 // train_x.shape[1]))
+    for offset in range(0, sample_size, block_size):
+        i, j = np.divmod(sampled[offset:offset + block_size], len(test))
+        exact = np.all(raw_train[i] == raw_test[j], axis=1)
+        with np.errstate(over="ignore", invalid="ignore"):
+            delta = train_x[i] - test_x[j]
+            # hypot avoids squaring huge values and returns infinity for out-of-range distances.
+            distances = np.hypot.reduce(delta / np.sqrt(train_x.shape[1]), axis=1)
+        for k in np.flatnonzero(~exact & (distances <= threshold)):
+            flags += 1
+            if len(examples) < 10:
+                examples.append({"training_row": int(train[i[k]]) + 1, "holdout_row": int(test[j[k]]) + 1,
+                                 "scaled_rms_distance": float(distances[k])})
+    return {"metric": "training_scaled_rms", "threshold": threshold, "candidate_pairs": population,
+            "pairs_checked": sample_size, "sampled": sample_size < population,
+            "status": "potential_leakage" if flags else ("none_in_sample" if sample_size < population else "none"),
+            "near_duplicate_pairs_found": flags, "examples": examples}
+
+
 def label_copies(train_x, train_y):
     """Find binary columns that exactly encode the training labels in either direction."""
     same_label = train_y == train_y[0]
@@ -221,10 +282,27 @@ def score(y, predicted, classes):
             "confusion_matrix": counts.tolist(), "per_class": per_class}
 
 
-def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42, *, group_by=None):
-    X, y, features, classes, entities = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by)
+def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42, *, group_by=None,
+                  time_column=None, near_duplicate_threshold=None):
+    if not 0 < test_fraction < 1:
+        raise ValueError("test fraction must be between 0 and 1")
+    if seed < 0:
+        raise ValueError("seed must be nonnegative")
+    if near_duplicate_threshold is not None and (not np.isfinite(near_duplicate_threshold) or near_duplicate_threshold <= 0):
+        raise ValueError("near-duplicate threshold must be finite and greater than 0")
+    X, y, features, classes, entities, timestamps = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by, time_column)
     split_details = {"strategy": "seeded_class_stratified_exact_feature_groups"}
-    if entities is None:
+    if timestamps is not None:
+        train, test, train_end, test_start = temporal_holdout(timestamps, y, test_fraction)
+        if entities is not None and ({entities[i] for i in train} & {entities[i] for i in test}):
+            raise ValueError("entity groups cross the chronological cutoff; use data with disjoint entities or omit --group-by explicitly")
+        _, duplicate_counts = np.unique(X, axis=0, return_counts=True)
+        duplicate_groups = int((duplicate_counts > 1).sum())
+        split_details = {"strategy": "chronological", "time_column": time_column,
+                         "training_end_utc": train_end.isoformat(), "holdout_start_utc": test_start.isoformat()}
+        if group_by is not None:
+            split_details.update(group_column=group_by, entity_groups_crossing=0)
+    elif entities is None:
         train, test, duplicate_groups = grouped_holdout(X, y, test_fraction, seed)
     else:
         train, test, duplicate_groups, components = entity_holdout(X, y, entities, test_fraction, seed)
@@ -236,10 +314,15 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42,
         raise ValueError("all features look like exact label encodings in training; provide independent features")
     X = X[:, keep]
     crossings = set(map(tuple, X[train])) & set(map(tuple, X[test]))
-    if crossings:
+    if crossings and timestamps is None:
         fields = ", ".join(features[i] for i in suspected)
         raise ValueError(f"removing suspected columns ({fields}) creates cross-split duplicates; rerun with --exclude for each")
     fit, evaluate = scale_from_train(X[train], X[test])
+    if timestamps is not None:
+        split_details["exact_duplicate_check"] = "potential_leakage" if crossings else "none"
+    if near_duplicate_threshold is not None:
+        split_details["near_duplicate_check"] = near_duplicate_sample(
+            fit, evaluate, X[train], X[test], train, test, near_duplicate_threshold, seed)
     majority = int(np.argmax(np.bincount(y[train], minlength=2)))
     models = {
         "majority": np.full(len(test), majority, dtype=int),
@@ -268,6 +351,10 @@ def main(argv=None):
     parser.add_argument("--exclude", action="append", default=[], help="skip a feature column; repeat as needed")
     parser.add_argument("--group-by", metavar="COLUMN",
                         help="keep rows sharing this entity ID or identical features in one partition")
+    parser.add_argument("--time-column", metavar="COLUMN",
+                        help="use ISO-8601 dates/timestamps for a strict chronological holdout")
+    parser.add_argument("--near-duplicate-threshold", type=float, metavar="DISTANCE",
+                        help="flag cross-split neighbors within this training-scaled RMS distance")
     parser.add_argument("--holdout", type=float, default=0.25, help="approximate holdout fraction (0 to 1)")
     parser.add_argument("--seed", type=int, default=42, help="nonnegative split seed")
     parser.add_argument("--output", type=Path, help="write the JSON receipt to a file rather than standard output")
@@ -290,7 +377,8 @@ def main(argv=None):
             parser.error(f"--{option.replace('_', '-')} must be a finite number from 0 to 1")
     try:
         data = sys.stdin.buffer.read() if args.csv == "-" else Path(args.csv).read_bytes()
-        receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by)
+        receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by,
+                                time_column=args.time_column, near_duplicate_threshold=args.near_duplicate_threshold)
         failures = []
         if gate_enabled:
             model = args.gate_model or "logistic_regression"

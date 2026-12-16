@@ -57,6 +57,16 @@ python audit.py tickets.csv --target escalated --group-by customer_id --holdout 
 
 This keeps shared IDs and exact-feature duplicates together, including duplicate links between different IDs. The ID column is not a model feature, and only the column name and combined group count appear in the split report, not ID values. IDs are trimmed, matched exactly, and must not be blank. The holdout is approximate: connected groups cannot be broken, and both partitions must contain both labels. If that is impossible, the command exits with code 2 rather than reporting a misleading score. Omit the flag to keep the original duplicate-only split.
 
+## Temporal splits and near-duplicate checks
+
+```sh
+python audit.py tickets.csv --target escalated --time-column opened_at --near-duplicate-threshold 0.05
+```
+
+`--time-column` excludes that column from features and creates a holdout strictly later than the training period. Use ISO-8601 dates (`2026-01-02`) or timestamps (`2026-01-02T14:30:00+05:30`); dates and zone-less times are interpreted as UTC. Equal instants stay together. The cut closest to the requested size must contain both labels on each side. The receipt gives the UTC boundary and reports any exact feature overlap as potential leakage; it does not move rows across time to hide it. If you also specify `--group-by`, the command refuses a split that shares an entity across the cutoff.
+
+`--near-duplicate-threshold` checks only cross-split pairs after leakage-column exclusion and training-only scaling. Distance is root-mean-square across retained feature differences; exact matches are counted separately. For large inputs the check samples pairs deterministically using the seed, checking at most 50,000 pairs or roughly 2 million feature-distance components. The receipt shows coverage, flags, and up to ten examples using one-based data-record positions (excluding the header and blank rows). A flag is a review signal, not proof of leakage. `none_in_sample` does not rule out unsampled neighbors. Choose the distance for your domain; there is no universal cutoff. These checks report findings without changing the model quality gate or exit code.
+
 ## How the audit works
 
 1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.
@@ -68,7 +78,7 @@ This keeps shared IDs and exact-feature duplicates together, including duplicate
 
 [AutoGluon Tabular](https://auto.gluon.ai/stable/tutorials/tabular/tabular-quick-start.html) is appropriate when you want automated model training across many model families. Scikit-learn offers a [majority-style baseline](https://scikit-learn.org/stable/modules/generated/sklearn.dummy.DummyClassifier.html) and [pipelines](https://scikit-learn.org/stable/modules/generated/sklearn.pipeline.Pipeline.html) for training-time preprocessing. This project is narrower: a single local receipt for comparing simple models and checking two concrete leakage risks without configuring a pipeline or an AutoML run.
 
-A high score is not proof of clean data. The exact-match checks won't find near duplicates, proxies, overlapping customers with different rows unless you provide their ID column, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
+A high score is not proof of clean data. The default exact-match checks won't find near duplicates, proxies, overlapping customers with different rows unless you provide their ID column, or information recorded after the prediction cutoff. A genuinely predictive binary feature can also trigger the copy heuristic by chance on small data. Use domain-aware feature exclusions and an entity-aware or temporal validation design where appropriate; use a fresh final evaluation set if you tune based on this report. Identical rows with conflicting labels are rejected because the current holdout operates on class-pure groups.
 
 ## Optional terminal walkthrough
 
