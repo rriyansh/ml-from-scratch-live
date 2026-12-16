@@ -220,13 +220,38 @@ def temporal_holdout(timestamps, y, fraction):
 
 
 def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, threshold, seed):
-    """Check cross-split pairs only, using a deterministic bounded sample when needed."""
+    """Check cross-split pairs only, using a bounded feature index for larger inputs."""
     # Limit both the number of pairs and total feature-distance work.
     budget = min(50_000, max(1, 2_000_000 // train_x.shape[1]))
     population = len(train) * len(test)
-    sample_size = min(population, budget)
-    sampled = (np.arange(population) if sample_size == population
-               else np.sort(np.random.default_rng(seed).choice(population, size=sample_size, replace=False, shuffle=False)))
+    if population <= budget:
+        sampled = np.arange(population)
+        strategy = "exhaustive"
+    else:
+        # Use a nonconstant feature as a cheap search index and check the actual
+        # multivariate distance for candidates around each holdout insertion point.
+        axis = int(np.argmax(np.ptp(train_x, axis=0)))
+        order = np.argsort(train_x[:, axis], kind="stable")
+        width = min(len(train), 8, max(1, budget // len(test)))
+        queries = min(len(test), budget // width)
+        holdout = (np.arange(len(test)) if queries == len(test)
+                   else np.sort(np.random.default_rng(seed).choice(len(test), queries, replace=False, shuffle=False)))
+        projection = train_x[order, axis]
+        insertion = np.searchsorted(projection, test_x[holdout, axis], side="left")
+        if len(train) == 1:
+            candidates = np.zeros((queries, 1), dtype=int)
+        elif width == 1:
+            lower = insertion.clip(1, len(train) - 1)
+            left, right = lower - 1, lower
+            nearest = np.where(np.abs(test_x[holdout, axis] - projection[left])
+                               <= np.abs(projection[right] - test_x[holdout, axis]), left, right)
+            candidates = nearest[:, None]
+        else:
+            starts = np.clip(insertion - width // 2, 0, len(train) - width)
+            candidates = starts[:, None] + np.arange(width)
+        sampled = (order[candidates] * len(test) + holdout[:, None]).ravel()
+        strategy = "sorted_feature_candidates"
+    sample_size = len(sampled)
     flags, examples = 0, []
     block_size = min(512, max(1, 32_768 // train_x.shape[1]))
     for offset in range(0, sample_size, block_size):
@@ -242,7 +267,7 @@ def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, thr
                 examples.append({"training_row": int(train[i[k]]) + 1, "holdout_row": int(test[j[k]]) + 1,
                                  "scaled_rms_distance": float(distances[k])})
     return {"metric": "training_scaled_rms", "threshold": threshold, "candidate_pairs": population,
-            "pairs_checked": sample_size, "sampled": sample_size < population,
+            "pairs_checked": sample_size, "search_strategy": strategy, "sampled": sample_size < population,
             "status": "potential_leakage" if flags else ("none_in_sample" if sample_size < population else "none"),
             "near_duplicate_pairs_found": flags, "examples": examples}
 

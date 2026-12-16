@@ -72,11 +72,16 @@ class AuditTests(unittest.TestCase):
     def test_near_duplicate_budget_is_deterministic_and_reports_partial_coverage(self):
         train = np.arange(300.0).reshape(-1, 1)
         test = train + 1000.5
+        test[187] = 42.025  # One near neighbor in a pair space larger than the scan budget.
         args = (train, test, train, test, np.arange(300), np.arange(300, 600), 0.1, 42)
         first = near_duplicate_sample(*args)
         self.assertEqual(first, near_duplicate_sample(*args))
-        self.assertEqual((first["candidate_pairs"], first["pairs_checked"]), (90_000, 50_000))
-        self.assertEqual(first["status"], "none_in_sample")
+        self.assertEqual((first["candidate_pairs"], first["pairs_checked"]), (90_000, 2_400))
+        self.assertEqual(first["search_strategy"], "sorted_feature_candidates")
+        self.assertEqual(first["status"], "potential_leakage")
+        self.assertEqual(first["near_duplicate_pairs_found"], 1)
+        self.assertEqual(first["examples"][0]["training_row"], 43)
+        self.assertEqual(first["examples"][0]["holdout_row"], 488)
         with self.assertRaisesRegex(ValueError, "threshold must be finite"):
             build_receipt(INPUT, "target", near_duplicate_threshold=float("inf"))
 
