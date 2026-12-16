@@ -3,13 +3,15 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
-from audit import build_receipt, entity_holdout, grouped_holdout, label_copies, main, scale_from_train, score
+from audit import build_receipt, entity_holdout, grouped_holdout, label_copies, main, near_duplicate_sample, scale_from_train, score
 
 
 INPUT = b"""x, count, post_status, target
@@ -26,7 +28,63 @@ INPUT = b"""x, count, post_status, target
 """
 
 
+TEMPORAL = b"""x,observed,entity,target
+29.95,2026-01-04T00:00Z,old,yes
+30,2026-01-02,team-c,yes
+10,2026-01-03T19:00-05:00,team-d,no
+10,2026-01-01,old,no
+20,2026-01-02,team-a,no
+40,2026-01-02,team-b,yes
+"""
+
+
 class AuditTests(unittest.TestCase):
+    def test_temporal_cli_keeps_equal_instants_together_and_reports_overlaps(self):
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parents[1] / "audit.py"), "-", "--target", "target",
+             "--time-column", "observed", "--exclude", "entity", "--holdout", "0.2",
+             "--near-duplicate-threshold", "0.01"],
+            input=TEMPORAL, capture_output=True, check=True,
+        )
+        receipt = json.loads(result.stdout)
+        split = receipt["split"]
+        self.assertEqual(receipt["rows"], {"total": 6, "training": 4, "holdout": 2})
+        self.assertEqual(receipt["features"]["used"], ["x"])
+        self.assertEqual(split["training_end_utc"], "2026-01-02T00:00:00+00:00")
+        self.assertEqual(split["holdout_start_utc"], "2026-01-04T00:00:00+00:00")
+        self.assertEqual(split["identical_feature_groups_crossing"], 1)
+        self.assertEqual(split["exact_duplicate_check"], "potential_leakage")
+        near = split["near_duplicate_check"]
+        self.assertEqual((near["pairs_checked"], near["near_duplicate_pairs_found"]), (8, 1))
+        self.assertEqual((near["examples"][0]["training_row"], near["examples"][0]["holdout_row"]), (2, 1))
+        self.assertAlmostEqual(near["examples"][0]["scaled_rms_distance"], 0.05 / np.sqrt(125.0))
+
+    def test_temporal_rejects_shared_entity_and_invalid_dates(self):
+        with self.assertRaisesRegex(ValueError, "entity groups cross"):
+            build_receipt(TEMPORAL, "target", group_by="entity", time_column="observed")
+        with self.assertRaisesRegex(ValueError, "line 2.*ISO-8601"):
+            build_receipt(TEMPORAL.replace(b"2026-01-04T00:00Z", b"01/04/2026"),
+                          "target", ["entity"], time_column="observed")
+        with self.assertRaisesRegex(ValueError, "no chronological split"):
+            build_receipt(b"x,time,y\n1,2026-01-01,no\n2,2026-01-01,yes\n",
+                          "y", time_column="time")
+
+    def test_near_duplicate_budget_is_deterministic_and_reports_partial_coverage(self):
+        train = np.arange(300.0).reshape(-1, 1)
+        test = train + 1000.5
+        test[187] = 42.025  # One near neighbor in a pair space larger than the scan budget.
+        args = (train, test, train, test, np.arange(300), np.arange(300, 600), 0.1, 42)
+        first = near_duplicate_sample(*args)
+        self.assertEqual(first, near_duplicate_sample(*args))
+        self.assertEqual((first["candidate_pairs"], first["pairs_checked"]), (90_000, 2_400))
+        self.assertEqual(first["search_strategy"], "sorted_feature_candidates")
+        self.assertEqual(first["status"], "potential_leakage")
+        self.assertEqual(first["near_duplicate_pairs_found"], 1)
+        self.assertEqual(first["examples"][0]["training_row"], 43)
+        self.assertEqual(first["examples"][0]["holdout_row"], 488)
+        with self.assertRaisesRegex(ValueError, "threshold must be finite"):
+            build_receipt(INPUT, "target", near_duplicate_threshold=float("inf"))
+
     def test_malformed_csv_points_to_physical_source_line(self):
         cases = (
             (b'"malformed"x,target\n', "line 1: malformed CSV header"),
