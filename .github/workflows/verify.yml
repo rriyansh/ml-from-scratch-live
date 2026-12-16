@@ -1,6 +1,8 @@
 name: Tabular workflow
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches:
       - feat/core-engine
