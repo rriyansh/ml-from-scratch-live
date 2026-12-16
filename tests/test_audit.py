@@ -227,11 +227,27 @@ class AuditTests(unittest.TestCase):
     def test_quality_gate_rejects_invalid_threshold_or_orphaned_model(self):
         for args in (["--min-macro-f1", "nan"], ["--min-macro-f1", "1.01"],
                      ["--min-macro-f1", "-0.01"], ["--min-macro-f1-gain", "inf"],
-                     ["--min-macro-f1-gain", "-0.01"], ["--gate-model", "majority"]):
+                     ["--min-macro-f1-gain", "-0.01"], ["--min-class-recall", "nan"], ["--min-class-recall", "1.01"],
+                     ["--gate-model", "majority"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as exc:
                     main(["unused.csv", "--target", "target", *args])
                 self.assertEqual(exc.exception.code, 2)
+
+    def test_class_recall_gate_catches_a_class_the_model_never_detects(self):
+        for threshold, expected in (("0", 0), ("0.1", 1)):
+            with self.subTest(threshold=threshold):
+                stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")
+                output, error = io.StringIO(), io.StringIO()
+                with patch("sys.stdin", stream), contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+                    status = main(["-", "--target", "target", "--gate-model", "majority",
+                                   "--min-class-recall", threshold])
+                gate = json.loads(output.getvalue())["quality_gate"]
+                self.assertEqual(sorted(gate["measured_class_recalls"].values()), [0.0, 1.0])
+                self.assertEqual(gate["minimum_class_recall"], float(threshold))
+                self.assertEqual(gate["passed"], expected == 0)
+                self.assertEqual("recall for class" in error.getvalue(), expected == 1)
+                self.assertEqual(status, expected)
 
     def test_cli_invalid_schema_exits_nonzero(self):
         stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")

@@ -275,12 +275,16 @@ def main(argv=None):
                         help="require holdout macro F1 at least SCORE (0–1); exit 1 on a miss")
     parser.add_argument("--min-macro-f1-gain", type=float, metavar="SCORE",
                         help="require an absolute holdout macro-F1 gain over majority (0–1)")
+    parser.add_argument("--min-class-recall", type=float, metavar="SCORE",
+                        help="require recall of at least SCORE (0–1) for each holdout class")
     parser.add_argument("--gate-model", choices=("logistic_regression", "decision_tree", "majority"),
-                        help="model for the macro-F1 gates (default: logistic_regression)")
+                        help="model for the quality gates (default: logistic_regression)")
     args = parser.parse_args(argv)
-    if args.gate_model is not None and args.min_macro_f1 is None and args.min_macro_f1_gain is None:
-        parser.error("--gate-model requires --min-macro-f1 or --min-macro-f1-gain")
-    for option in ("min_macro_f1", "min_macro_f1_gain"):
+    gate_options = ("min_macro_f1", "min_macro_f1_gain", "min_class_recall")
+    gate_enabled = any(getattr(args, option) is not None for option in gate_options)
+    if args.gate_model is not None and not gate_enabled:
+        parser.error("--gate-model requires --min-macro-f1, --min-macro-f1-gain, or --min-class-recall")
+    for option in gate_options:
         value = getattr(args, option)
         if value is not None and not 0 <= value <= 1:
             parser.error(f"--{option.replace('_', '-')} must be a finite number from 0 to 1")
@@ -288,7 +292,7 @@ def main(argv=None):
         data = sys.stdin.buffer.read() if args.csv == "-" else Path(args.csv).read_bytes()
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by)
         failures = []
-        if args.min_macro_f1 is not None or args.min_macro_f1_gain is not None:
+        if gate_enabled:
             model = args.gate_model or "logistic_regression"
             measured = receipt["metrics"][model]["macro_f1"]
             gate = {"model": model, "measured_macro_f1": measured}
@@ -304,6 +308,14 @@ def main(argv=None):
                 if gain < args.min_macro_f1_gain:
                     failures.append(f"{model} macro F1 gain over majority {gain:.6g} is below "
                                     f"{args.min_macro_f1_gain:.6g}")
+            if args.min_class_recall is not None:
+                recalls = {label: details["recall"]
+                           for label, details in receipt["metrics"][model]["per_class"].items()}
+                gate.update(minimum_class_recall=args.min_class_recall, measured_class_recalls=recalls)
+                for label, recall in recalls.items():
+                    if recall < args.min_class_recall:
+                        failures.append(f"{model} recall for class {label!r} {recall:.6g} is below "
+                                        f"{args.min_class_recall:.6g}")
             gate["passed"] = not failures
             receipt["quality_gate"] = gate
         result = json.dumps(receipt, indent=2, allow_nan=False) + "\n"
