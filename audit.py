@@ -18,6 +18,8 @@ def _load_table(text, target, exclusions, group_by):
         headers = [name.strip() for name in next(reader)]
     except StopIteration as exc:
         raise ValueError("CSV is empty") from exc
+    except csv.Error as exc:
+        raise ValueError(f"line {max(1, reader.line_num)}: malformed CSV header: {exc}") from exc
     if not headers or any(not name for name in headers) or len(set(headers)) != len(headers):
         raise ValueError("CSV headers must be nonempty and unique")
     if target not in headers:
@@ -33,7 +35,13 @@ def _load_table(text, target, exclusions, group_by):
     group_index = headers.index(group_by) if group_by is not None else None
     rows, labels = [], []
     entities = [] if group_index is not None else None
-    for record in reader:
+    while True:
+        try:
+            record = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as exc:
+            raise ValueError(f"line {reader.line_num}: malformed CSV record: {exc}") from exc
         if not record:
             continue
         line = reader.line_num

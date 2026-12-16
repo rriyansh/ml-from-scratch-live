@@ -27,6 +27,15 @@ INPUT = b"""x, count, post_status, target
 
 
 class AuditTests(unittest.TestCase):
+    def test_malformed_csv_points_to_physical_source_line(self):
+        cases = (
+            (b'"malformed"x,target\n', "line 1: malformed CSV header"),
+            (b'x,target\n1,no\n"broken\ncontinued"x,yes\n', "line 4: malformed CSV record"),
+        )
+        for raw, diagnostic in cases:
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, diagnostic):
+                build_receipt(raw, "target")
+
     def test_deterministic_receipt_drops_leakage_and_groups_duplicates(self):
         result = build_receipt(INPUT, "target")
         self.assertEqual(result, build_receipt(INPUT, "target"))
