@@ -39,6 +39,17 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_temporal_cli_rejects_out_of_range_utc_offset_minutes(self):
+        data = TEMPORAL.replace(b"2026-01-04T00:00Z", b"2026-01-04T00:00+00:99")
+        run = subprocess.run(
+            [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed",
+             "--exclude", "entity"], input=data, capture_output=True,
+        )
+        self.assertEqual(run.returncode, 2)
+        self.assertEqual(run.stdout, b"")
+        self.assertIn(b"line 2", run.stderr)
+        self.assertIn(b"ISO-8601", run.stderr)
+
     def test_leakage_gate_reports_flagged_matches_and_preserves_receipt(self):
         args = [sys.executable, "audit.py", "-", "--target", "target", "--exclude", "entity",
                 "--time-column", "observed", "--near-duplicate-threshold", ".01", "--holdout", ".2"]
