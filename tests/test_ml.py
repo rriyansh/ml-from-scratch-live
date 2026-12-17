@@ -58,6 +58,17 @@ class LogisticTests(unittest.TestCase):
 
 
 class ClusterTests(unittest.TestCase):
+    def test_kmeans_refuses_infinite_inertia_without_replacing_previous_fit(self):
+        model = KMeans(clusters=1).fit([[-1.], [1.]])
+        original = model.centers_.copy()
+        points = [[-6e153]] * 3 + [[6e153]] * 3
+        with self.assertRaisesRegex(ValueError, "inertia exceeds"):
+            model.fit(points)
+        np.testing.assert_array_equal(model.centers_, original)
+        self.assertEqual(model.inertia_, 2)
+        with self.assertRaisesRegex(ValueError, "inertia exceeds"):
+            model.score(points)
+
     def test_kmeans_validates_distance_scale_and_normalizes_large_weight_sums(self):
         with self.assertRaisesRegex(ValueError, "safe numerical scale"):
             KMeans().fit([[-1e200], [1e200]])

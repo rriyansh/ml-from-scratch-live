@@ -17,6 +17,14 @@ def _dist2(X, centers):
     return distances
 
 
+def _inertia(distances):
+    with np.errstate(over="ignore"):
+        inertia = float(distances.min(axis=1).sum())
+    if not np.isfinite(inertia):
+        raise ValueError("cluster inertia exceeds safe numerical scale; rescale features")
+    return inertia
+
+
 class KMeans:
     """Use one seeded initialization; score is negative sum of squared distances."""
 
@@ -58,12 +66,12 @@ class KMeans:
             shift = np.abs(updated - centers).max()
             centers = updated
             if callback is not None:
-                callback(iteration, float(_dist2(X, centers).min(axis=1).sum()), centers.copy())
+                callback(iteration, _inertia(_dist2(X, centers)), centers.copy())
             if shift <= self.tolerance:
                 break
-        self.centers_ = centers
-        self.labels_ = self.predict(X)
-        self.inertia_ = -self.score(X)
+        final = _dist2(X, centers)
+        inertia = _inertia(final)
+        self.centers_, self.labels_, self.inertia_ = centers, final.argmin(axis=1), inertia
         return self
 
     def _distances(self, X):
@@ -76,4 +84,4 @@ class KMeans:
         return self._distances(X).argmin(axis=1)
 
     def score(self, X, y=None):
-        return -float(self._distances(X).min(axis=1).sum())
+        return -_inertia(self._distances(X))
