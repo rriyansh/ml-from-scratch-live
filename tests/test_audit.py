@@ -39,6 +39,24 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_cli_holdout_support_gate_reports_receipt_before_failing(self):
+        args = [sys.executable, "audit.py", "-", "--target", "target",
+                "--time-column", "observed", "--exclude", "entity", "--holdout", ".2"]
+        for minimum, code in ((1, 0), (2, 1)):
+            with self.subTest(minimum=minimum):
+                run = subprocess.run(args + ["--min-holdout-per-class", str(minimum)],
+                                     input=TEMPORAL, capture_output=True)
+                self.assertEqual(run.returncode, code, run.stderr)
+                result = json.loads(run.stdout)
+                self.assertEqual(result["holdout_support_gate"],
+                                 {"minimum_per_class": minimum, "rows_per_class": {"no": 1, "yes": 1},
+                                  "passed": code == 0})
+                self.assertEqual(b"below the required" in run.stderr, code == 1)
+        invalid = subprocess.run(args + ["--min-holdout-per-class", "0"],
+                                 input=TEMPORAL, capture_output=True)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn(b"positive integer", invalid.stderr)
+
     def test_near_duplicate_cli_does_not_spend_half_its_budget_across_a_gap(self):
         rows = ["projected,other,observed,target"]
         rows.extend(f"{-i / 1000},{0 if i == 6 else 50},2026-01-01,{i % 2}"

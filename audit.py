@@ -463,6 +463,8 @@ def main(argv=None):
                         help="require holdout macro F1 at least SCORE (0–1); exit 1 on a miss")
     parser.add_argument("--min-macro-f1-gain", type=float, metavar="SCORE",
                         help="require an absolute holdout macro-F1 gain over majority (0–1)")
+    parser.add_argument("--min-holdout-per-class", type=int, metavar="ROWS",
+                        help="exit 1 when any holdout class has fewer than ROWS observations")
     parser.add_argument("--min-class-recall", type=float, metavar="SCORE",
                         help="require recall of at least SCORE (0–1) for each holdout class")
     parser.add_argument("--fail-on-leakage", action="store_true",
@@ -470,6 +472,8 @@ def main(argv=None):
     parser.add_argument("--gate-model", choices=("logistic_regression", "decision_tree", "majority"),
                         help="model for the quality gates (default: logistic_regression)")
     args = parser.parse_args(argv)
+    if args.min_holdout_per_class is not None and args.min_holdout_per_class < 1:
+        parser.error("--min-holdout-per-class must be a positive integer")
     gate_options = ("min_macro_f1", "min_macro_f1_gain", "min_class_recall")
     gate_enabled = any(getattr(args, option) is not None for option in gate_options)
     if args.gate_model is not None and not gate_enabled:
@@ -509,6 +513,14 @@ def main(argv=None):
                                         f"{args.min_class_recall:.6g}")
             gate["passed"] = not failures
             receipt["quality_gate"] = gate
+        if args.min_holdout_per_class is not None:
+            minimum = args.min_holdout_per_class
+            support = receipt["split"]["holdout_per_class"]
+            shortfall = {name: count for name, count in support.items() if count < minimum}
+            receipt["holdout_support_gate"] = {"minimum_per_class": minimum,
+                                               "rows_per_class": support, "passed": not shortfall}
+            for name, count in shortfall.items():
+                failures.append(f"holdout class {name!r} has {count} rows, below the required {minimum}")
         if args.fail_on_leakage:
             split = receipt["split"]
             exact = split["identical_feature_groups_crossing"]

@@ -33,6 +33,11 @@ filename and upload that receipt in a separate `if: always()` step. Preserve the
 audit's exit code: exit 1 leaves a usable receipt for an unmet threshold;
 exit 2 means the input was invalid or the receipt could not be written.
 
+Guard against a metric based on too few examples: `--min-holdout-per-class 5`
+requires at least five holdout observations for **each** class. It writes the
+per-class counts to the receipt and exits 1 on a miss, independently of model
+performance or leakage gates.
+
 A high raw score is less useful if a majority baseline scores almost as well.
 Use `--min-macro-f1-gain` for an absolute improvement over that baseline on the
 same holdout. In this example, both the raw score and the gain must pass:
