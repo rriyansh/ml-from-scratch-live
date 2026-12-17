@@ -93,6 +93,18 @@ class TreeTests(unittest.TestCase):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_silhouette_matches_direct_means_with_a_singleton(self):
+        features = np.array([[0.], [1.], [10.], [12.], [30.]])
+        labels = np.array(["a", "a", "b", "b", "c"])
+        expected = []
+        for i, label in enumerate(labels):
+            own = [abs(features[i, 0] - features[j, 0]) for j in range(len(labels))
+                   if i != j and labels[j] == label]
+            other = [np.abs(features[i] - features[labels == group]).mean()
+                     for group in sorted(set(labels) - {label})]
+            expected.append((min(other) - np.mean(own)) / max(min(other), np.mean(own)) if own else 0.)
+        self.assertAlmostEqual(silhouette_score(features, labels), np.mean(expected))
+
     def test_mse_rejects_nonfinite_inputs(self):
         for invalid in (np.nan, np.inf, -np.inf):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "finite"):

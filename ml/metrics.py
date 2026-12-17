@@ -44,19 +44,25 @@ def silhouette_score(X, labels):
     X, labels = np.asarray(X, dtype=float), np.asarray(labels)
     if X.ndim != 2 or labels.shape != (len(X),) or not np.isfinite(X).all():
         raise ValueError("expected finite feature rows and one label per row")
+    if X.shape[1] == 0:
+        raise ValueError("silhouette requires at least one feature")
     groups, inverse = np.unique(labels, return_inverse=True)
     if not 2 <= len(groups) < len(X):
         raise ValueError("silhouette requires 2 to n-1 clusters")
-    masks = [inverse == group for group in range(len(groups))]
+    # One reduction per row rather than allocating/scanning k membership
+    # masks per row; cluster sizes are constant across distance queries.
+    counts = np.bincount(inverse)
     totals = 0.0
     for i, row in enumerate(X):
-        own = masks[inverse[i]].copy()
-        own[i] = False
-        if not own.any():
+        own = inverse[i]
+        if counts[own] == 1:
             continue
         distances = np.linalg.norm(X - row, axis=1)
-        a = distances[own].mean()
-        b = min(distances[mask].mean() for j, mask in enumerate(masks) if j != inverse[i])
+        sums = np.bincount(inverse, weights=distances)
+        a = sums[own] / (counts[own] - 1)
+        means = sums / counts
+        means[own] = np.inf
+        b = means.min()
         scale = max(a, b)
         totals += (b - a) / scale if scale else 0.0
     return float(totals / len(X))
