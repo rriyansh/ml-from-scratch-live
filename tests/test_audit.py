@@ -39,6 +39,16 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_temporal_chooses_nearest_entity_safe_cut(self):
+        data = (b"x,time,entity,y\n1,2026-01-01,a,no\n2,2026-01-02,b,yes\n"
+                b"3,2026-01-03,c,no\n4,2026-01-04,shared,yes\n"
+                b"5,2026-01-05,shared,no\n6,2026-01-06,d,yes\n"
+                b"7,2026-01-07,e,no\n8,2026-01-08,f,yes\n")
+        result = build_receipt(data, "y", group_by="entity", time_column="time", test_fraction=.5)
+        self.assertEqual(result["rows"]["training"], 3)
+        self.assertEqual(result["split"]["entity_groups_crossing"], 0)
+        self.assertEqual(result["split"]["holdout_start_utc"], "2026-01-04T00:00:00+00:00")
+
     def test_temporal_cli_keeps_equal_instants_together_and_reports_overlaps(self):
         result = subprocess.run(
             [sys.executable, str(Path(__file__).resolve().parents[1] / "audit.py"), "-", "--target", "target",

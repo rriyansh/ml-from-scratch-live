@@ -205,7 +205,7 @@ def parse_timestamp(value):
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
 
-def temporal_holdout(timestamps, y, fraction):
+def temporal_holdout(timestamps, y, fraction, entities=None):
     """Pick the nearest chronological cut that keeps ties intact and both classes present."""
     order = sorted(range(len(y)), key=timestamps.__getitem__)
     totals = np.bincount(y, minlength=2)
@@ -215,6 +215,21 @@ def temporal_holdout(timestamps, y, fraction):
             and (earlier[i - 1] > 0).all() and (earlier[i - 1] < totals).all()]
     if not cuts:
         raise ValueError("no chronological split keeps equal timestamps together and both labels on each side")
+    if entities is not None:
+        # A cut splits an entity exactly when it lies between its first
+        # and last sorted positions. Mark those intervals in linear time.
+        spans = {}
+        for pos, row in enumerate(order):
+            span = spans.setdefault(entities[row], [pos, pos])
+            span[1] = pos
+        deltas = np.zeros(len(order) + 1, dtype=int)
+        for first, last in spans.values():
+            deltas[first + 1] += 1
+            deltas[last + 1] -= 1
+        crossings = np.cumsum(deltas)
+        cuts = [i for i in cuts if crossings[i] == 0]
+        if not cuts:
+            raise ValueError("entity groups cross all eligible chronological cutoffs; use disjoint entities or omit --group-by explicitly")
     cut = min(cuts, key=lambda i: abs(len(order) - i - len(order) * fraction))
     return np.asarray(sorted(order[:cut])), np.asarray(sorted(order[cut:])), timestamps[order[cut - 1]], timestamps[order[cut]]
 
@@ -318,9 +333,7 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42,
     X, y, features, classes, entities, timestamps = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by, time_column)
     split_details = {"strategy": "seeded_class_stratified_exact_feature_groups"}
     if timestamps is not None:
-        train, test, train_end, test_start = temporal_holdout(timestamps, y, test_fraction)
-        if entities is not None and ({entities[i] for i in train} & {entities[i] for i in test}):
-            raise ValueError("entity groups cross the chronological cutoff; use data with disjoint entities or omit --group-by explicitly")
+        train, test, train_end, test_start = temporal_holdout(timestamps, y, test_fraction, entities)
         _, duplicate_counts = np.unique(X, axis=0, return_counts=True)
         duplicate_groups = int((duplicate_counts > 1).sum())
         split_details = {"strategy": "chronological", "time_column": time_column,
