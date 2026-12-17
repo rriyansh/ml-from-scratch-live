@@ -39,6 +39,13 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_near_duplicate_rms_uses_finite_normalized_coordinate_gaps(self):
+        train_x = np.array([[1.2e308, 0., 0., 0.]])
+        test_x = np.array([[-1.2e308, 0., 0., 0.]])
+        result = near_duplicate_sample(train_x, test_x, train_x, test_x, [0], [1], 1.3e308, 42)
+        self.assertEqual(result["near_duplicate_pairs_found"], 1)
+        self.assertAlmostEqual(result["examples"][0]["scaled_rms_distance"] / 1e308, 1.2)
+
     def test_near_duplicate_cli_avoids_indexing_a_rare_binary_feature(self):
         rows = ["rare,sequence,observed,target"]
         rows.extend(f"{int(i == 0)},{i},2026-01-01,{i % 2}" for i in range(250))

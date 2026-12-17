@@ -282,9 +282,15 @@ def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, thr
         i, j = np.divmod(sampled[offset:offset + block_size], len(test))
         exact = np.all(raw_train[i] == raw_test[j], axis=1)
         with np.errstate(over="ignore", invalid="ignore"):
-            delta = train_x[i] - test_x[j]
-            # hypot avoids squaring huge values and returns infinity for out-of-range distances.
-            distances = np.hypot.reduce(delta / np.sqrt(train_x.shape[1]), axis=1)
+            a, b = train_x[i], test_x[j]
+            normalization = np.sqrt(train_x.shape[1])
+            delta = a - b
+            scaled = delta / normalization
+            # A coordinate gap may overflow even though its RMS contribution
+            # is finite. Normalize the endpoints first for those gaps only.
+            overflowed = ~np.isfinite(delta)
+            scaled[overflowed] = a[overflowed] / normalization - b[overflowed] / normalization
+            distances = np.hypot.reduce(scaled, axis=1)
         for k in np.flatnonzero(~exact & (distances <= threshold)):
             flags += 1
             if len(examples) < 10:
