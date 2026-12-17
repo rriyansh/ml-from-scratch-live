@@ -84,4 +84,8 @@ class LinearRegression:
         residual = np.sum((yy - pp) ** 2)
         if total == 0:
             raise ValueError("target variance is too small relative to prediction scale")
-        return float(1 - residual / total)
+        with np.errstate(over="ignore"):
+            result = float(1 - residual / total)
+        if not np.isfinite(result):
+            raise ValueError("R² exceeds safe numerical scale")
+        return result

@@ -9,6 +9,12 @@ from ml.logistic_regression import sigmoid
 
 
 class LinearTests(unittest.TestCase):
+    def test_r2_rejects_an_unrepresentable_ratio_instead_of_returning_infinity(self):
+        model = LinearRegression().fit([[0.], [1.]], [1., 1.])
+        with np.errstate(over="raise"):
+            with self.assertRaisesRegex(ValueError, "R² exceeds"):
+                model.score([[0.], [1.]], [0., 1e-160])
+
     def test_prediction_overflow_is_error_and_failed_refit_preserves_model(self):
         with np.errstate(over="raise", invalid="raise"):
             model = LinearRegression().fit([[-1.], [1.]], [-4., 4.])
