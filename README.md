@@ -93,7 +93,9 @@ python compare_receipts.py baseline.json candidate.json --model logistic_regress
 
 This compares the selected model on the **same** input bytes, target, ordered
 classes, split protocol, exact training/holdout records, and feature set.
-It prints the macro-F1 change as JSON and exits 1 if the drop exceeds the
+It validates that each selected model’s confusion matrix matches holdout class
+counts and recomputes macro F1 before reporting the change. This is a consistency
+check, not proof of receipt authenticity. It prints the change as JSON and exits 1 if the drop exceeds the
 allowance (absolute points on the 0–1 scale, default 0). Exit 2 means the
 receipts are invalid or incomparable; no metric delta is reported. Older
 receipts without a partition fingerprint must be regenerated using the

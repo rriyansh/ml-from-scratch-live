@@ -60,12 +60,30 @@ def compatibility(receipt):
 
 def macro_f1(receipt, model):
     try:
-        value = receipt["metrics"][model]["macro_f1"]
+        metrics = receipt["metrics"][model]
+        value, matrix = metrics["macro_f1"], metrics["confusion_matrix"]
+        classes = receipt["classes"]
+        class_counts = receipt["split"]["holdout_per_class"]
+        holdout_total = receipt["rows"]["holdout"]
     except (KeyError, TypeError) as exc:
-        raise ValueError(f"receipt is missing {model} macro F1") from exc
+        raise ValueError(f"receipt is missing {model} macro F1 or holdout evidence") from exc
     if type(value) not in (float, int) or not 0 <= value <= 1:
         raise ValueError(f"receipt has invalid {model} macro F1")
-    return value
+    if (not isinstance(matrix, list) or len(matrix) != 2
+            or not all(isinstance(row, list) and len(row) == 2 for row in matrix)
+            or any(type(count) is not int or count < 0 for row in matrix for count in row)):
+        raise ValueError(f"receipt has invalid {model} confusion matrix")
+    actual = [sum(row) for row in matrix]
+    if (not isinstance(class_counts, dict) or set(class_counts) != set(classes)
+            or any(type(count) is not int or count < 1 for count in class_counts.values())
+            or actual != [class_counts[label] for label in classes]
+            or type(holdout_total) is not int or sum(actual) != holdout_total):
+        raise ValueError(f"receipt {model} confusion matrix does not match holdout support")
+    called = [sum(row[i] for row in matrix) for i in range(2)]
+    derived = sum(2 * matrix[i][i] / (actual[i] + called[i]) for i in range(2)) / 2
+    if not math.isclose(value, derived, rel_tol=1e-12, abs_tol=0):
+        raise ValueError(f"receipt {model} macro F1 does not match its confusion matrix")
+    return derived
 
 
 def main(argv=None):
