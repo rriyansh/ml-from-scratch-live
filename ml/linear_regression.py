@@ -45,26 +45,35 @@ class LinearRegression:
         else:
             w = np.zeros(A.shape[1])
             for epoch in range(1, self.epochs + 1):
-                w -= self.learning_rate * (2 / len(A)) * (A.T @ (A @ w - y))
+                prediction = self._checked_predict(A, w)
+                with np.errstate(over="ignore", invalid="ignore"):
+                    w -= self.learning_rate * (2 / len(A)) * (A.T @ (prediction - y))
                 if not np.isfinite(w).all():
                     raise ValueError("training diverged; lower the learning rate or scale features")
                 if callback is not None:
-                    callback(epoch, mse(y, A @ w), w.copy())
+                    callback(epoch, mse(y, self._checked_predict(A, w)), w.copy())
+        self._checked_predict(A, w)
         self.weights_ = w
         return self
+
+    @staticmethod
+    def _checked_predict(design, weights):
+        with np.errstate(over="ignore", invalid="ignore"):
+            values = design @ weights
+        if not np.isfinite(values).all():
+            raise ValueError("predictions exceed safe numerical scale")
+        return values
 
     def predict(self, X):
         A = _design(_matrix(X))
         if self.weights_ is None or A.shape[1] != len(self.weights_):
             raise ValueError("fit the model and provide the training feature count")
-        return A @ self.weights_
+        return self._checked_predict(A, self.weights_)
 
     def score(self, X, y):
         """Coefficient of determination (R²), not MSE."""
         prediction = self.predict(X)
         y = _target(y, len(prediction))
-        if not np.isfinite(prediction).all():
-            raise ValueError("predictions exceed safe numerical scale")
         if np.all(y == y[0]):
             # R² is undefined on constant data; return 1 for a match
             # within floating-point roundoff and 0 otherwise.

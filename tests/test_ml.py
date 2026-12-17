@@ -9,6 +9,18 @@ from ml.logistic_regression import sigmoid
 
 
 class LinearTests(unittest.TestCase):
+    def test_prediction_overflow_is_error_and_failed_refit_preserves_model(self):
+        with np.errstate(over="raise", invalid="raise"):
+            model = LinearRegression().fit([[-1.], [1.]], [-4., 4.])
+            with self.assertRaisesRegex(ValueError, "predictions exceed"):
+                model.predict([[1e308]])
+            gd = LinearRegression(method="gd", epochs=1, learning_rate=1)
+            gd.fit([[-1.], [1.]], [-1., 1.])
+            original = gd.weights_.copy()
+            with self.assertRaisesRegex(ValueError, "predictions exceed"):
+                gd.fit([[-1e154], [1e154]], [-1., 1.])
+            np.testing.assert_array_equal(gd.weights_, original)
+
     def test_r2_remains_finite_for_large_residuals_and_varying_targets(self):
         model = LinearRegression().fit([[0.], [1.]], [0., 0.])
         with np.errstate(over="raise", invalid="raise"):
