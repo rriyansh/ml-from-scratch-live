@@ -5,8 +5,13 @@ from .linear_regression import _matrix
 
 
 def _dist2(X, centers):
-    delta = X[:, None, :] - centers[None, :, :]
-    return np.sum(delta * delta, axis=2)
+    # Keep the workspace two-dimensional; broadcasting all centers at
+    # once would allocate rows × centers × features twice.
+    distances = np.empty((len(X), len(centers)))
+    for index, center in enumerate(centers):
+        delta = X - center
+        distances[:, index] = np.einsum("ij,ij->i", delta, delta)
+    return distances
 
 
 class KMeans:

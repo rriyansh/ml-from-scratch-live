@@ -41,6 +41,14 @@ class LogisticTests(unittest.TestCase):
 
 
 class ClusterTests(unittest.TestCase):
+    def test_distance_columns_match_direct_euclidean_calculation(self):
+        from ml.kmeans import _dist2
+
+        X = np.arange(24.0).reshape(6, 4)
+        centers = np.array([[0, -2, 1, 5], [2, 3, 4, 5], [10, 4, 0, -1]])
+        expected = np.array([[sum((row - c) ** 2) for c in centers] for row in X])
+        np.testing.assert_array_equal(_dist2(X, centers), expected)
+
     def test_two_separated_clusters(self):
         X = np.array([[-4.0], [-3.0], [3.0], [4.0]])
         model = KMeans(seed=12).fit(X)
