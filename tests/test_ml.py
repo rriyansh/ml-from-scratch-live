@@ -9,6 +9,12 @@ from ml.logistic_regression import sigmoid
 
 
 class LinearTests(unittest.TestCase):
+    def test_r2_remains_finite_for_large_residuals_and_varying_targets(self):
+        model = LinearRegression().fit([[0.], [1.]], [0., 0.])
+        with np.errstate(over="raise", invalid="raise"):
+            self.assertAlmostEqual(model.score([[0.], [1.]], [-1e308, 1e308]), 0.0)
+        self.assertEqual(model.score([[0.], [1.]], [1e-10, 1e-10]), 0.0)
+
     def test_ols_avoids_overflow_in_normal_equation_rhs(self):
         features = [[-2.0], [0.0], [2.0]]
         targets = [-1e308, 0.0, 1e308]

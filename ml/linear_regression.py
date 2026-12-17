@@ -63,6 +63,16 @@ class LinearRegression:
         """Coefficient of determination (R²), not MSE."""
         prediction = self.predict(X)
         y = _target(y, len(prediction))
-        total = np.sum((y - y.mean()) ** 2)
-        residual = np.sum((y - prediction) ** 2)
-        return float(1 - residual / total) if total else float(residual <= np.finfo(float).eps)
+        if not np.isfinite(prediction).all():
+            raise ValueError("predictions exceed safe numerical scale")
+        if np.all(y == y[0]):
+            # R² is undefined on constant data; return 1 for a match
+            # within floating-point roundoff and 0 otherwise.
+            return float(np.allclose(y, prediction, rtol=4 * np.finfo(float).eps, atol=0))
+        magnitude = max(np.max(np.abs(y)), np.max(np.abs(prediction)))
+        yy, pp = y / magnitude, prediction / magnitude
+        total = np.sum((yy - yy.mean()) ** 2)
+        residual = np.sum((yy - pp) ** 2)
+        if total == 0:
+            raise ValueError("target variance is too small relative to prediction scale")
+        return float(1 - residual / total)
