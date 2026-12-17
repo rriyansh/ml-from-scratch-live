@@ -37,15 +37,20 @@ class LogisticRegression:
         self.weights_ = w
         return self
 
-    def predict_proba(self, X):
-        """Return the probability of label 1 for each row."""
+    def _logits(self, X):
         A = _design(_matrix(X))
         if self.weights_ is None or A.shape[1] != len(self.weights_):
             raise ValueError("fit the model and provide the training feature count")
-        return sigmoid(A @ self.weights_)
+        return A @ self.weights_
+
+    def predict_proba(self, X):
+        """Return the probability of label 1 for each row."""
+        return sigmoid(self._logits(X))
 
     def predict(self, X):
-        return (self.predict_proba(X) >= 0.5).astype(int)
+        # Compare logits rather than rounded probabilities: tiny negative
+        # logits can round to exactly 0.5 after sigmoid.
+        return (self._logits(X) >= 0.0).astype(int)
 
     def score(self, X, y):
         return accuracy(y, self.predict(X))

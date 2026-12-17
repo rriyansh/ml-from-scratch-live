@@ -26,6 +26,10 @@ class LinearTests(unittest.TestCase):
 
 
 class LogisticTests(unittest.TestCase):
+    def test_prediction_preserves_direction_of_tiny_logits(self):
+        model = LogisticRegression(epochs=1).fit([[-1.0], [1.0]], [0, 1])
+        np.testing.assert_array_equal(model.predict([[-1e-20], [1e-20]]), [0, 1])
+
     def test_binary_predictions_and_loss(self):
         X = np.array([[-2.0], [-1.0], [1.0], [2.0]])
         y = np.array([0, 0, 1, 1])
