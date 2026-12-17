@@ -8,9 +8,12 @@ def _dist2(X, centers):
     # Keep the workspace two-dimensional; broadcasting all centers at
     # once would allocate rows × centers × features twice.
     distances = np.empty((len(X), len(centers)))
-    for index, center in enumerate(centers):
-        delta = X - center
-        distances[:, index] = np.einsum("ij,ij->i", delta, delta)
+    with np.errstate(over="ignore", invalid="ignore"):
+        for index, center in enumerate(centers):
+            delta = X - center
+            distances[:, index] = np.einsum("ij,ij->i", delta, delta)
+    if not np.isfinite(distances).all():
+        raise ValueError("squared distances exceed safe numerical scale; rescale features")
     return distances
 
 
@@ -33,7 +36,11 @@ class KMeans:
         centers = [X[rng.integers(len(X))]]
         while len(centers) < self.clusters:
             nearest = _dist2(X, np.asarray(centers)).min(axis=1)
-            centers.append(X[rng.choice(len(X), p=nearest / nearest.sum())])
+            max_distance = nearest.max()
+            if max_distance == 0:
+                raise ValueError("squared distances underflowed; rescale features")
+            normalized = nearest / max_distance
+            centers.append(X[rng.choice(len(X), p=normalized / normalized.sum())])
         centers = np.asarray(centers)
         for iteration in range(1, self.max_iter + 1):
             distances = _dist2(X, centers)

@@ -52,6 +52,15 @@ class LogisticTests(unittest.TestCase):
 
 
 class ClusterTests(unittest.TestCase):
+    def test_kmeans_validates_distance_scale_and_normalizes_large_weight_sums(self):
+        with self.assertRaisesRegex(ValueError, "safe numerical scale"):
+            KMeans().fit([[-1e200], [1e200]])
+        with self.assertRaisesRegex(ValueError, "underflowed"):
+            KMeans().fit([[-1e-200], [1e-200]])
+        points = 1.1e153 * np.array([[-4.], [-3.], [-2.], [0.], [4.], [5.], [6.], [7.]])
+        model = KMeans(seed=1).fit(points)
+        self.assertTrue(np.isfinite(model.centers_).all())
+
     def test_distance_columns_match_direct_euclidean_calculation(self):
         from ml.kmeans import _dist2
 
