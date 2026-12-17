@@ -34,17 +34,17 @@ class DecisionTreeClassifier:
 
     def fit(self, X, y):
         X = _matrix(X)
-        self.classes_, encoded = np.unique(_target(y, len(X), numeric=False), return_inverse=True)
-        self.n_features_ = X.shape[1]
+        classes, encoded = np.unique(_target(y, len(X), numeric=False), return_inverse=True)
+        n_features = X.shape[1]
 
         def grow(rows, depth):
-            counts = np.bincount(encoded[rows], minlength=len(self.classes_))
+            counts = np.bincount(encoded[rows], minlength=len(classes))
             majority = int(counts.argmax())
             best = None
             gain = 0.0
             if depth == self.max_depth or len(rows) < 2 * self.min_samples_leaf or np.count_nonzero(counts) < 2:
                 return _Node(majority)
-            for feature in range(self.n_features_):
+            for feature in range(n_features):
                 order = rows[np.argsort(X[rows, feature], kind="stable")]
                 values = X[order, feature]
                 left = np.zeros_like(counts)
@@ -66,7 +66,8 @@ class DecisionTreeClassifier:
             feature, threshold, left_rows, right_rows = best
             return _Node(majority, feature, threshold, grow(left_rows, depth + 1), grow(right_rows, depth + 1))
 
-        self.root_ = grow(np.arange(len(X)), 0)
+        root = grow(np.arange(len(X)), 0)
+        self.root_, self.classes_, self.n_features_ = root, classes, n_features
         return self
 
     def predict(self, X):

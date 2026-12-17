@@ -66,6 +66,15 @@ class ClusterTests(unittest.TestCase):
 
 
 class TreeTests(unittest.TestCase):
+    def test_failed_refit_preserves_previous_fitted_model(self):
+        from unittest.mock import patch
+
+        model = DecisionTreeClassifier().fit([[0], [1]], [0, 1])
+        with patch("ml.decision_tree._gini", side_effect=ValueError("training failed")):
+            with self.assertRaisesRegex(ValueError, "training failed"):
+                model.fit([[0, 1], [1, 0]], [2, 3])
+        np.testing.assert_array_equal(model.predict([[0], [1]]), [0, 1])
+
     def test_numeric_split_predicts_text_labels(self):
         X = [[-1], [0], [1], [2]]
         y = ["cold", "cold", "hot", "hot"]
