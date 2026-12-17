@@ -23,7 +23,7 @@ Use `python demo.py --interactive` to pause between models, or `--no-delay` to r
 
 ### Linear regression
 
-Add a column of ones to the feature matrix to learn an intercept, writing the result as A. OLS minimizes `||Aw − y||²`. The normal equation is `AᵀAw = Aᵀy`; the implementation solves the equation with `numpy.linalg.solve` on well-conditioned, full-rank designs. Forming `AᵀA` squares the condition number, so a direct `numpy.linalg.lstsq` solve handles unstable or rank-deficient inputs. The iterative alternative updates `w ← w − η · (2/n) Aᵀ(Aw − y)` each epoch.
+Add a column of ones to the feature matrix to learn an intercept, writing the result as A. OLS minimizes `||Aw − y||²`. The normal equation is `AᵀAw = Aᵀy`; forming `AᵀA` squares the condition number, so the implementation uses `numpy.linalg.lstsq` on the original design to handle unstable and rank-deficient inputs without forming the normal equations. The iterative alternative updates `w ← w − η · (2/n) Aᵀ(Aw − y)` each epoch.
 
 ### Logistic regression
 

@@ -9,6 +9,13 @@ from ml.logistic_regression import sigmoid
 
 
 class LinearTests(unittest.TestCase):
+    def test_ols_avoids_overflow_in_normal_equation_rhs(self):
+        features = [[-2.0], [0.0], [2.0]]
+        targets = [-1e308, 0.0, 1e308]
+        with np.errstate(over="raise", invalid="raise"):
+            model = LinearRegression().fit(features, targets)
+            np.testing.assert_allclose(model.predict(features) / 1e308, [-1., 0., 1.], atol=1e-12)
+
     def test_ols_handles_rank_deficient_input(self):
         column = np.linspace(-2, 2, 17)
         X = np.column_stack((column, 2 * column))
