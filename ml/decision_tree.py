@@ -34,7 +34,10 @@ class DecisionTreeClassifier:
 
     def fit(self, X, y):
         X = _matrix(X)
-        classes, encoded = np.unique(_target(y, len(X), numeric=False), return_inverse=True)
+        targets = _target(y, len(X), numeric=False)
+        if np.issubdtype(targets.dtype, np.inexact) and not np.isfinite(targets).all():
+            raise ValueError("class labels must be finite")
+        classes, encoded = np.unique(targets, return_inverse=True)
         n_features = X.shape[1]
 
         def grow(rows, depth):

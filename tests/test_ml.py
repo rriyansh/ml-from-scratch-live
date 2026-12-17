@@ -123,6 +123,13 @@ class ClusterTests(unittest.TestCase):
 
 
 class TreeTests(unittest.TestCase):
+    def test_tree_rejects_nonfinite_numeric_labels_before_refitting(self):
+        model = DecisionTreeClassifier().fit([[0], [1]], ["lower", "higher"])
+        for label in (np.nan, np.inf, -np.inf):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "labels must be finite"):
+                model.fit([[0], [1]], [0., label])
+            np.testing.assert_array_equal(model.predict([[0], [1]]), ["lower", "higher"])
+
     def test_failed_refit_preserves_previous_fitted_model(self):
         from unittest.mock import patch
 
