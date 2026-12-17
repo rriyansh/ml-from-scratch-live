@@ -57,8 +57,18 @@ def silhouette_score(X, labels):
         own = inverse[i]
         if counts[own] == 1:
             continue
-        distances = np.linalg.norm(X - row, axis=1)
-        sums = np.bincount(inverse, weights=distances)
+        with np.errstate(over="ignore"):
+            distances = np.hypot.reduce(X - row, axis=1)
+        if not np.isfinite(distances).all():
+            # Retry at a proportional scale if subtracting/summing finite
+            # coordinates exceeds float range. Silhouette is scale invariant.
+            scale = max(np.max(np.abs(X)), 1)
+            distances = np.hypot.reduce(X / scale - row / scale, axis=1)
+        peak = distances.max()
+        if peak == 0:
+            continue
+        # Scaling per row also prevents overflow while summing cluster distances.
+        sums = np.bincount(inverse, weights=distances / peak)
         a = sums[own] / (counts[own] - 1)
         means = sums / counts
         means[own] = np.inf

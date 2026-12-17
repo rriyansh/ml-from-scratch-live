@@ -119,6 +119,13 @@ class TreeTests(unittest.TestCase):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_silhouette_is_stable_under_extreme_uniform_scaling(self):
+        features = np.array([[-3.], [-2.], [2.], [3.]])
+        labels = [0, 0, 1, 1]
+        expected = silhouette_score(features, labels)
+        self.assertAlmostEqual(silhouette_score(features * 1e-200, labels), expected)
+        self.assertAlmostEqual(silhouette_score(features * 5e307, labels), expected)
+
     def test_silhouette_matches_direct_means_with_a_singleton(self):
         features = np.array([[0.], [1.], [10.], [12.], [30.]])
         labels = np.array(["a", "a", "b", "b", "c"])
