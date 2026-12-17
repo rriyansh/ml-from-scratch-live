@@ -335,7 +335,13 @@ def scale_from_train(train_x, test_x):
 
 
 def score(y, predicted, classes):
-    counts = np.bincount(2 * y + predicted, minlength=4).reshape(2, 2)
+    y, predicted = np.asarray(y), np.asarray(predicted)
+    if y.ndim != 1 or y.shape != predicted.shape or not y.size:
+        raise ValueError("score requires aligned, nonempty vectors")
+    if len(classes) != 2 or classes[0] == classes[1] or not (
+            np.isin(y, [0, 1]).all() and np.isin(predicted, [0, 1]).all()):
+        raise ValueError("score requires two class names and labels encoded as 0 or 1")
+    counts = np.bincount(2 * y.astype(int) + predicted.astype(int), minlength=4).reshape(2, 2)
     per_class = {}
     for i, label in enumerate(classes):
         true = int(counts[i, i])

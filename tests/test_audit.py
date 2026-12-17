@@ -39,6 +39,15 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_binary_metrics_reject_invalid_predictions_without_broadcasting(self):
+        valid = score([0, 1], [False, True], ["no", "yes"])
+        self.assertEqual(valid["accuracy"], 1)
+        for actual, predictions in (([0, 1], [0]), ([0, 1], [2, 1]), ([], [])):
+            with self.subTest(actual=actual, predictions=predictions), self.assertRaisesRegex(ValueError, "score requires"):
+                score(actual, predictions, ["no", "yes"])
+        with self.assertRaisesRegex(ValueError, "class names"):
+            score([0, 1], [0, 1], ["same", "same"])
+
     def test_exclusion_iterators_are_used_by_validation_parsing_and_receipt(self):
         data = INPUT
         expected = build_receipt(data, "target", ["post_status"])
