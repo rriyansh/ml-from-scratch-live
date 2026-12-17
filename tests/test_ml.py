@@ -119,6 +119,13 @@ class TreeTests(unittest.TestCase):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_mse_averages_large_residuals_without_overflow(self):
+        with np.errstate(over="raise"):
+            self.assertAlmostEqual(mse([0, 0], [1e154, -1e154]) / 1e308, 1.)
+            self.assertAlmostEqual(mse([0] * 4, [2e154, 0, 0, 0]) / 1e308, 1.)
+            with self.assertRaisesRegex(ValueError, "exceeds safe numerical scale"):
+                mse([0], [2e154])
+
     def test_silhouette_is_stable_under_extreme_uniform_scaling(self):
         features = np.array([[-3.], [-2.], [2.], [3.]])
         labels = [0, 0, 1, 1]

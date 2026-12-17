@@ -14,7 +14,20 @@ def mse(y, predictions):
     y, predictions = y.astype(float), predictions.astype(float)
     if not np.isfinite(y).all() or not np.isfinite(predictions).all():
         raise ValueError("mean squared error requires finite inputs")
-    return float(np.mean((y - predictions) ** 2))
+    with np.errstate(over="ignore", under="ignore"):
+        residual = np.abs(y - predictions)
+        scale = residual.max()
+        if scale == 0:
+            return 0.0
+        if not np.isfinite(scale):
+            raise ValueError("mean squared error exceeds safe numerical scale")
+        # Average bounded squared residuals first. Forming all squares
+        # or their sum directly can overflow even if the mean fits.
+        normalized = residual / scale
+        result = (np.mean(normalized * normalized) * scale) * scale
+    if not np.isfinite(result):
+        raise ValueError("mean squared error exceeds safe numerical scale")
+    return float(result)
 
 
 def accuracy(y, predictions):
