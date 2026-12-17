@@ -39,6 +39,18 @@ class LinearTests(unittest.TestCase):
 
 
 class LogisticTests(unittest.TestCase):
+    def test_logistic_rejects_overflowed_logits_instead_of_emitting_a_label(self):
+        with np.errstate(over="raise", invalid="raise"):
+            model = LogisticRegression(epochs=1, learning_rate=4).fit([[-2.], [2.]], [0, 1])
+            with self.assertRaisesRegex(ValueError, "logistic logits exceed"):
+                model.predict([[1e308]])
+            with self.assertRaisesRegex(ValueError, "logistic logits exceed"):
+                model.predict_proba([[1e308]])
+            prior = model.weights_.copy()
+            with self.assertRaisesRegex(ValueError, "logistic logits exceed"):
+                model.fit([[-1e154], [1e154]], [0, 1])
+            np.testing.assert_array_equal(model.weights_, prior)
+
     def test_prediction_preserves_direction_of_tiny_logits(self):
         model = LogisticRegression(epochs=1).fit([[-1.0], [1.0]], [0, 1])
         np.testing.assert_array_equal(model.predict([[-1e-20], [1e-20]]), [0, 1])

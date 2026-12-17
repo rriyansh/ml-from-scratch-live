@@ -27,21 +27,32 @@ class LogisticRegression:
             raise ValueError("binary targets must be 0 or 1")
         w = np.zeros(A.shape[1])
         for epoch in range(1, self.epochs + 1):
-            w -= self.learning_rate * (A.T @ (sigmoid(A @ w) - y)) / len(A)
+            logits = self._checked_logits(A, w)
+            with np.errstate(over="ignore", invalid="ignore"):
+                w -= self.learning_rate * (A.T @ (sigmoid(logits) - y)) / len(A)
             if not np.isfinite(w).all():
                 raise ValueError("training diverged; use scaled features or a smaller learning rate")
             if callback is not None:
-                z = A @ w
+                z = self._checked_logits(A, w)
                 loss = np.logaddexp(0, (1 - 2 * y) * z).mean()
                 callback(epoch, float(loss), w.copy())
+        self._checked_logits(A, w)
         self.weights_ = w
         return self
+
+    @staticmethod
+    def _checked_logits(design, weights):
+        with np.errstate(over="ignore", invalid="ignore"):
+            logits = design @ weights
+        if not np.isfinite(logits).all():
+            raise ValueError("logistic logits exceed safe numerical scale; rescale features")
+        return logits
 
     def _logits(self, X):
         A = _design(_matrix(X))
         if self.weights_ is None or A.shape[1] != len(self.weights_):
             raise ValueError("fit the model and provide the training feature count")
-        return A @ self.weights_
+        return self._checked_logits(A, self.weights_)
 
     def predict_proba(self, X):
         """Return the probability of label 1 for each row."""
