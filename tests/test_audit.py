@@ -39,6 +39,21 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_near_duplicate_cli_avoids_indexing_a_rare_binary_feature(self):
+        rows = ["rare,sequence,observed,target"]
+        rows.extend(f"{int(i == 0)},{i},2026-01-01,{i % 2}" for i in range(250))
+        rows.extend(f"0,{230.025 if i == 200 else 1000 + i},2026-01-02,{i % 2}" for i in range(250))
+        run = subprocess.run(
+            [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed",
+             "--near-duplicate-threshold", ".001", "--fail-on-leakage"],
+            input=("\n".join(rows) + "\n").encode(), capture_output=True,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        near = json.loads(run.stdout)["split"]["near_duplicate_check"]
+        self.assertEqual(near["near_duplicate_pairs_found"], 1)
+        self.assertTrue(near["sampled"])
+        self.assertEqual((near["examples"][0]["training_row"], near["examples"][0]["holdout_row"]), (231, 451))
+
     def test_cli_bounds_input_reads_for_both_file_and_stdin(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "oversize.csv"

@@ -247,9 +247,14 @@ def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, thr
         sampled = np.arange(population)
         strategy = "exhaustive"
     else:
-        # Use a nonconstant feature as a cheap search index and check the actual
-        # multivariate distance for candidates around each holdout insertion point.
-        axis = int(np.argmax(np.ptp(train_x, axis=0)))
+        # The greatest range can belong to a sparse binary feature, leaving
+        # almost every row tied and only the first few rows searchable.
+        # Probe distinct values in a bounded subset of training data only.
+        with np.errstate(over="ignore"):
+            spans = np.ptp(train_x, axis=0)
+        short_list = np.argsort(-spans, kind="stable")[:8].tolist()
+        probe_rows = np.linspace(0, len(train_x) - 1, min(257, len(train_x)), dtype=int)
+        axis = max(short_list, key=lambda column: np.unique(train_x[probe_rows, column]).size)
         order = np.argsort(train_x[:, axis], kind="stable")
         width = min(len(train), 8, max(1, budget // len(test)))
         queries = min(len(test), budget // width)
