@@ -39,6 +39,31 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_cli_feature_drift_uses_training_reference_and_retained_features(self):
+        header = "stable,shifted,flat,post_status,entity,observed,target"
+        rows = [header]
+        for i in range(8):
+            label = "yes" if i % 2 else "no"
+            date = "2026-01-01" if i < 4 else "2026-01-02"
+            rows.append(f"{i % 4},{i},{5 if i < 6 else 6},{i % 2},private-{i},{date},{label}")
+        data = ("\n".join(rows) + "\n").encode()
+        args = [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed",
+                "--holdout-start", "2026-01-02", "--group-by", "entity"]
+        baseline = subprocess.run(args, input=data, capture_output=True, check=True)
+        detailed = subprocess.run(args + ["--feature-drift"], input=data, capture_output=True, check=True)
+        self.assertNotIn(b"private-", detailed.stdout)
+        receipt = json.loads(detailed.stdout)
+        drift = receipt.pop("feature_drift")
+        self.assertEqual(receipt, json.loads(baseline.stdout))
+        self.assertEqual(set(drift), {"stable", "shifted", "flat"})
+        self.assertEqual(drift["stable"]["ks_distance"], 0)
+        self.assertEqual(drift["shifted"]["ks_distance"], 1)
+        self.assertEqual(drift["shifted"]["holdout_above_train_range"], 4)
+        self.assertEqual(drift["shifted"]["holdout_below_train_range"], 0)
+        self.assertEqual(drift["flat"], {"ks_distance": .5, "train_constant": True,
+                                         "holdout_above_train_range": 2, "holdout_below_train_range": 0,
+                                         "holdout_outside_train_range_fraction": .5})
+
     def test_cli_pins_calendar_boundary_and_reports_requested_and_observed_times(self):
         args = [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed"]
         for cutoff in ("2026-01-03T05:30+05:30", "2026-01-04T00:00Z"):

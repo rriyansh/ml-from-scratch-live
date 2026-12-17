@@ -99,6 +99,21 @@ receipts are invalid or incomparable; no metric delta is reported. Older
 receipts without a partition fingerprint must be regenerated using the
 current auditor. The fingerprint does not expose row values or entity IDs.
 
+## Inspect feature drift across the split
+
+```sh
+python audit.py tickets.csv --target escalated --time-column opened_at --feature-drift
+```
+
+For each retained feature, `--feature-drift` adds the empirical CDF distance
+(two-sample KS distance, 0 for identical distributions and up to 1), whether
+the reference was constant during training, and the number and fraction of
+holdout values outside the training range. IDs, feature values, and row records
+are not included in the drift section. The metrics use the original feature
+units to compare the distributions before scaling. They are descriptive and
+marginal: they do not test statistical significance, detect interactions, or
+change any CI gate or model result.
+
 ## How the audit works
 
 1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.

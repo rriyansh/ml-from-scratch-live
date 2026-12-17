@@ -383,6 +383,27 @@ def score(y, predicted, classes):
             "confusion_matrix": counts.tolist(), "per_class": per_class}
 
 
+def feature_drift_report(train_x, holdout_x, feature_names):
+    """Descriptive marginal drift; the training distribution is the reference."""
+    report = {}
+    for index, name in enumerate(feature_names):
+        reference = np.sort(train_x[:, index])
+        observed = np.sort(holdout_x[:, index])
+        below = int(np.searchsorted(observed, reference[0], side="left"))
+        above = int(len(observed) - np.searchsorted(observed, reference[-1], side="right"))
+        # Right-continuous empirical CDFs, evaluated at all observed jumps.
+        # Evaluating both after equal values avoids false drift from ties.
+        points = np.unique(np.concatenate((reference, observed)))
+        train_cdf = np.searchsorted(reference, points, side="right") / len(reference)
+        holdout_cdf = np.searchsorted(observed, points, side="right") / len(observed)
+        report[name] = {"ks_distance": float(np.max(np.abs(train_cdf - holdout_cdf))),
+                        "train_constant": bool(reference[0] == reference[-1]),
+                        "holdout_below_train_range": below,
+                        "holdout_above_train_range": above,
+                        "holdout_outside_train_range_fraction": (below + above) / len(observed)}
+    return report
+
+
 def partition_fingerprint(train, holdout):
     digest = hashlib.sha256(b"tabular-model-audit/partition/v1\0")
     for rows in (train, holdout):
@@ -392,7 +413,7 @@ def partition_fingerprint(train, holdout):
 
 
 def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42, *, group_by=None,
-                  time_column=None, near_duplicate_threshold=None, holdout_start=None):
+                  time_column=None, near_duplicate_threshold=None, holdout_start=None, feature_drift=False):
     fixed_cutoff = None
     if holdout_start is not None:
         if time_column is None or test_fraction is not None:
@@ -441,6 +462,8 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42,
     if crossings and timestamps is None:
         fields = ", ".join(features[i] for i in suspected)
         raise ValueError(f"removing suspected columns ({fields}) creates cross-split duplicates; rerun with --exclude for each")
+    retained = [features[i] for i in keep]
+    drift = {"feature_drift": feature_drift_report(X[train], X[test], retained)} if feature_drift else {}
     fit, evaluate = scale_from_train(X[train], X[test])
     if timestamps is not None:
         split_details["exact_duplicate_check"] = "potential_leakage" if crossings else "none"
@@ -461,7 +484,8 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42,
                   "duplicate_groups": duplicate_groups, "identical_feature_groups_crossing": len(crossings),
                   "training_per_class": dict(zip(classes, np.bincount(y[train], minlength=2).tolist())),
                   "holdout_per_class": dict(zip(classes, np.bincount(y[test], minlength=2).tolist()))},
-        "features": {"used": [features[i] for i in keep], "excluded_by_request": sorted(set(exclusions)),
+        **drift,
+        "features": {"used": retained, "excluded_by_request": sorted(set(exclusions)),
                      "excluded_as_training_label_encodings": [features[i] for i in suspected],
                      "scaling": "training_mean_and_std"},
         "metrics": {name: score(y[test], p, classes) for name, p in models.items()},
@@ -489,6 +513,8 @@ def main(argv=None):
                         help="keep rows sharing this entity ID or identical features in one partition")
     parser.add_argument("--time-column", metavar="COLUMN",
                         help="use ISO-8601 dates/timestamps for a strict chronological holdout")
+    parser.add_argument("--feature-drift", action="store_true",
+                        help="report per-feature distribution distances and holdout range coverage")
     parser.add_argument("--near-duplicate-threshold", type=float, metavar="DISTANCE",
                         help="flag cross-split neighbors within this training-scaled RMS distance")
     split_options = parser.add_mutually_exclusive_group()
@@ -526,7 +552,7 @@ def main(argv=None):
         data = read_csv_input(args.csv)
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by,
                                 time_column=args.time_column, near_duplicate_threshold=args.near_duplicate_threshold,
-                                holdout_start=args.holdout_start)
+                                holdout_start=args.holdout_start, feature_drift=args.feature_drift)
         failures = []
         if gate_enabled:
             model = args.gate_model or "logistic_regression"
