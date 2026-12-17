@@ -39,6 +39,32 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_cli_pins_calendar_boundary_and_reports_requested_and_observed_times(self):
+        args = [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed"]
+        for cutoff in ("2026-01-03T05:30+05:30", "2026-01-04T00:00Z"):
+            with self.subTest(cutoff=cutoff):
+                run = subprocess.run(args + ["--exclude", "entity", "--holdout-start", cutoff],
+                                     input=TEMPORAL, capture_output=True, check=True)
+                receipt = json.loads(run.stdout)
+                self.assertIsNone(receipt["target_holdout_fraction"])
+                self.assertEqual(receipt["rows"], {"total": 6, "training": 4, "holdout": 2})
+                split = receipt["split"]
+                self.assertEqual(split["strategy"], "chronological_fixed_cutoff")
+                self.assertEqual(split["holdout_start_utc"], "2026-01-04T00:00:00+00:00")
+                day = "03" if "+05:30" in cutoff else "04"
+                self.assertEqual(split["requested_holdout_start_utc"], f"2026-01-{day}T00:00:00+00:00")
+        for options, message in (
+            (["--exclude", "entity", "--holdout-start", "2026-01-01"], "both labels"),
+            (["--exclude", "entity", "--holdout-start", "01/03/2026"], "ISO-8601"),
+            (["--group-by", "entity", "--holdout-start", "2026-01-03"], "entity groups cross"),
+            (["--holdout", ".25", "--holdout-start", "2026-01-03"], "not allowed with argument"),
+        ):
+            with self.subTest(options=options):
+                invalid = subprocess.run(args + options, input=TEMPORAL, capture_output=True)
+                self.assertEqual(invalid.returncode, 2, invalid.stderr)
+                self.assertIn(message, invalid.stderr.decode())
+                self.assertEqual(invalid.stdout, b"")
+
     def test_cli_holdout_support_gate_reports_receipt_before_failing(self):
         args = [sys.executable, "audit.py", "-", "--target", "target",
                 "--time-column", "observed", "--exclude", "entity", "--holdout", ".2"]

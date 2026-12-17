@@ -238,6 +238,17 @@ def temporal_holdout(timestamps, y, fraction, entities=None):
     return np.asarray(sorted(order[:cut])), np.asarray(sorted(order[cut:])), timestamps[order[cut - 1]], timestamps[order[cut]]
 
 
+def temporal_holdout_at(timestamps, y, cutoff, entities=None):
+    """Respect a predetermined boundary: training < cutoff <= holdout."""
+    train = np.array([i for i, stamp in enumerate(timestamps) if stamp < cutoff], dtype=int)
+    test = np.array([i for i, stamp in enumerate(timestamps) if stamp >= cutoff], dtype=int)
+    if np.unique(y[train]).size != 2 or np.unique(y[test]).size != 2:
+        raise ValueError("fixed holdout start must leave both labels in training and holdout")
+    if entities is not None and {entities[i] for i in train} & {entities[i] for i in test}:
+        raise ValueError("entity groups cross the fixed holdout boundary")
+    return train, test, max(timestamps[i] for i in train), min(timestamps[i] for i in test)
+
+
 def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, threshold, seed):
     """Check cross-split pairs only, using a bounded feature index for larger inputs."""
     # Limit both the number of pairs and total feature-distance work.
@@ -372,10 +383,20 @@ def score(y, predicted, classes):
             "confusion_matrix": counts.tolist(), "per_class": per_class}
 
 
-def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42, *, group_by=None,
-                  time_column=None, near_duplicate_threshold=None):
-    if not 0 < test_fraction < 1:
-        raise ValueError("test fraction must be between 0 and 1")
+def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42, *, group_by=None,
+                  time_column=None, near_duplicate_threshold=None, holdout_start=None):
+    fixed_cutoff = None
+    if holdout_start is not None:
+        if time_column is None or test_fraction is not None:
+            raise ValueError("--holdout-start requires --time-column and cannot be combined with --holdout")
+        try:
+            fixed_cutoff = parse_timestamp(holdout_start)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("--holdout-start requires an ISO-8601 date or timestamp") from exc
+    else:
+        test_fraction = 0.25 if test_fraction is None else test_fraction
+        if not 0 < test_fraction < 1:
+            raise ValueError("test fraction must be between 0 and 1")
     if seed < 0:
         raise ValueError("seed must be nonnegative")
     if near_duplicate_threshold is not None and (not np.isfinite(near_duplicate_threshold) or near_duplicate_threshold <= 0):
@@ -384,11 +405,17 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42,
     X, y, features, classes, entities, timestamps = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by, time_column)
     split_details = {"strategy": "seeded_class_stratified_exact_feature_groups"}
     if timestamps is not None:
-        train, test, train_end, test_start = temporal_holdout(timestamps, y, test_fraction, entities)
+        if fixed_cutoff is None:
+            train, test, train_end, test_start = temporal_holdout(timestamps, y, test_fraction, entities)
+        else:
+            train, test, train_end, test_start = temporal_holdout_at(timestamps, y, fixed_cutoff, entities)
         _, duplicate_counts = np.unique(X, axis=0, return_counts=True)
         duplicate_groups = int((duplicate_counts > 1).sum())
         split_details = {"strategy": "chronological", "time_column": time_column,
                          "training_end_utc": train_end.isoformat(), "holdout_start_utc": test_start.isoformat()}
+        if fixed_cutoff is not None:
+            split_details.update(strategy="chronological_fixed_cutoff",
+                                 requested_holdout_start_utc=fixed_cutoff.isoformat())
         if group_by is not None:
             split_details.update(group_column=group_by, entity_groups_crossing=0)
     elif entities is None:
@@ -456,7 +483,10 @@ def main(argv=None):
                         help="use ISO-8601 dates/timestamps for a strict chronological holdout")
     parser.add_argument("--near-duplicate-threshold", type=float, metavar="DISTANCE",
                         help="flag cross-split neighbors within this training-scaled RMS distance")
-    parser.add_argument("--holdout", type=float, default=0.25, help="approximate holdout fraction (0 to 1)")
+    split_options = parser.add_mutually_exclusive_group()
+    split_options.add_argument("--holdout", type=float, help="approximate holdout fraction (default: 0.25)")
+    split_options.add_argument("--holdout-start", metavar="ISO_DATE_OR_TIME",
+                               help="fixed inclusive holdout start; requires --time-column")
     parser.add_argument("--seed", type=int, default=42, help="nonnegative split seed")
     parser.add_argument("--output", type=Path, help="write the JSON receipt to a file rather than standard output")
     parser.add_argument("--min-macro-f1", type=float, metavar="SCORE",
@@ -472,6 +502,8 @@ def main(argv=None):
     parser.add_argument("--gate-model", choices=("logistic_regression", "decision_tree", "majority"),
                         help="model for the quality gates (default: logistic_regression)")
     args = parser.parse_args(argv)
+    if args.holdout_start is not None and args.time_column is None:
+        parser.error("--holdout-start requires --time-column")
     if args.min_holdout_per_class is not None and args.min_holdout_per_class < 1:
         parser.error("--min-holdout-per-class must be a positive integer")
     gate_options = ("min_macro_f1", "min_macro_f1_gain", "min_class_recall")
@@ -485,7 +517,8 @@ def main(argv=None):
     try:
         data = read_csv_input(args.csv)
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by,
-                                time_column=args.time_column, near_duplicate_threshold=args.near_duplicate_threshold)
+                                time_column=args.time_column, near_duplicate_threshold=args.near_duplicate_threshold,
+                                holdout_start=args.holdout_start)
         failures = []
         if gate_enabled:
             model = args.gate_model or "logistic_regression"

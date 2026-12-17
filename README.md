@@ -70,6 +70,19 @@ python audit.py tickets.csv --target escalated --time-column opened_at --near-du
 
 `--time-column` excludes that column from features and creates a holdout strictly later than the training period. Use ISO-8601 dates (`2026-01-02`) or timestamps (`2026-01-02T14:30:00+05:30`); dates and zone-less times are interpreted as UTC. Equal instants stay together. The cut closest to the requested size must contain both labels on each side. The receipt gives the UTC boundary and reports any exact feature overlap as potential leakage; it does not move rows across time to hide it. If you also specify `--group-by`, the nearest eligible cutoff must keep every entity on one side. The command refuses the split only if no cutoff satisfies both constraints.
 
+Pin a calendar boundary for repeatable comparisons across dataset snapshots:
+
+```sh
+python audit.py tickets.csv --target escalated --time-column opened_at --holdout-start 2026-02-01
+```
+
+The boundary is inclusive for holdout; all earlier rows are training. It uses
+the same ISO-8601 and UTC rules as the time column. The receipt distinguishes
+the requested cutoff from the first observed holdout timestamp. Do not combine
+this option with `--holdout`. If a class is absent on either side, or an
+explicit `--group-by` entity crosses the boundary, the audit rejects the
+cutoff rather than silently moving it.
+
 `--near-duplicate-threshold` checks only cross-split pairs after leakage-column exclusion and training-only scaling. Distance is root-mean-square across retained feature differences; exact matches are counted separately. Large inputs choose a sorted training feature with fewer projection ties among sampled training rows and check up to eight closest candidates on that projection per queried holdout row, at most 50,000 pairs or roughly 2 million feature-distance components. If the budget cannot cover every holdout row, the seed selects which rows to check. Ties in the indexed feature and its limited neighborhood can hide neighbors. The receipt shows coverage, flags, and up to ten examples using one-based data-record positions (excluding the header and blank rows). A flag is a review signal, not proof of leakage. `none_in_sample` does not rule out unsampled neighbors. Choose the distance for your domain; there is no universal cutoff. These checks report findings without changing the exit code by default. Add `--fail-on-leakage` to exit 1 after emitting the receipt when either check flags a cross-split match. This independent gate does not turn a partial scan into proof that no unseen matches exist.
 
 ## How the audit works
