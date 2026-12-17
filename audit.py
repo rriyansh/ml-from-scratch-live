@@ -15,6 +15,7 @@ from ml import DecisionTreeClassifier, LogisticRegression
 
 
 def _load_table(text, target, exclusions, group_by, time_column=None):
+    exclusions = frozenset(exclusions)
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     try:
         headers = [name.strip() for name in next(reader)]
@@ -26,7 +27,7 @@ def _load_table(text, target, exclusions, group_by, time_column=None):
         raise ValueError("CSV headers must be nonempty and unique")
     if target not in headers:
         raise ValueError(f"target column {target!r} is missing")
-    if target in exclusions or not set(exclusions) <= set(headers):
+    if target in exclusions or not exclusions <= set(headers):
         raise ValueError("excluded columns must be present and cannot include the target")
     if group_by is not None and (group_by not in headers or group_by == target):
         raise ValueError("group column must be present and cannot be the target")
@@ -357,6 +358,7 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42,
         raise ValueError("seed must be nonnegative")
     if near_duplicate_threshold is not None and (not np.isfinite(near_duplicate_threshold) or near_duplicate_threshold <= 0):
         raise ValueError("near-duplicate threshold must be finite and greater than 0")
+    exclusions = frozenset(exclusions)
     X, y, features, classes, entities, timestamps = _load_table(csv_bytes.decode("utf-8-sig"), target, exclusions, group_by, time_column)
     split_details = {"strategy": "seeded_class_stratified_exact_feature_groups"}
     if timestamps is not None:

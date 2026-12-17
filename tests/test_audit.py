@@ -39,6 +39,15 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_exclusion_iterators_are_used_by_validation_parsing_and_receipt(self):
+        data = INPUT
+        expected = build_receipt(data, "target", ["post_status"])
+        receipt = build_receipt(data, "target", iter(["post_status"]))
+        self.assertEqual(receipt, expected)
+        self.assertEqual(receipt["features"]["excluded_by_request"], ["post_status"])
+        with self.assertRaisesRegex(ValueError, "cannot include the target"):
+            build_receipt(data, "target", iter(["post_status", "target"]))
+
     def test_temporal_cli_rejects_out_of_range_utc_offset_minutes(self):
         data = TEMPORAL.replace(b"2026-01-04T00:00Z", b"2026-01-04T00:00+00:99")
         run = subprocess.run(
