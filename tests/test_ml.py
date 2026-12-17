@@ -73,6 +73,11 @@ class TreeTests(unittest.TestCase):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_mse_rejects_nonfinite_inputs(self):
+        for invalid in (np.nan, np.inf, -np.inf):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "finite"):
+                mse([1, 2], [1, invalid])
+
     def test_regression_and_binary_metrics(self):
         self.assertEqual(mse([0, 2], [2, 2]), 2)
         self.assertEqual(accuracy([0, 0, 1, 1], [0, 1, 0, 1]), 0.5)

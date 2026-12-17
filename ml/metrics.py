@@ -11,7 +11,10 @@ def _pair(y, predictions):
 
 def mse(y, predictions):
     y, predictions = _pair(y, predictions)
-    return float(np.mean((y.astype(float) - predictions.astype(float)) ** 2))
+    y, predictions = y.astype(float), predictions.astype(float)
+    if not np.isfinite(y).all() or not np.isfinite(predictions).all():
+        raise ValueError("mean squared error requires finite inputs")
+    return float(np.mean((y - predictions) ** 2))
 
 
 def accuracy(y, predictions):
