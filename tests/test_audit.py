@@ -39,6 +39,25 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_cli_bounds_input_reads_for_both_file_and_stdin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "oversize.csv"
+            path.write_bytes(INPUT)
+            for source in (str(path), "-"):
+                with self.subTest(source=source):
+                    stream = io.TextIOWrapper(io.BytesIO(INPUT), encoding="utf-8")
+                    with patch("sys.stdin", stream), patch("audit.MAX_CSV_BYTES", 16), (
+                            contextlib.redirect_stderr(io.StringIO())) as stderr, (
+                            contextlib.redirect_stdout(io.StringIO())) as stdout:
+                        with self.assertRaises(SystemExit) as cm:
+                            main([source, "--target", "target"])
+                    self.assertEqual(cm.exception.code, 2)
+                    self.assertIn("exceeds 32 MiB", stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertFalse(stream.closed)
+                    if source == "-":
+                        self.assertEqual(stream.buffer.tell(), 17)
+
     def test_binary_metrics_reject_invalid_predictions_without_broadcasting(self):
         valid = score([0, 1], [False, True], ["no", "yes"])
         self.assertEqual(valid["accuracy"], 1)

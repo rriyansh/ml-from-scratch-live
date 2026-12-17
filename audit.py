@@ -14,6 +14,9 @@ import numpy as np
 from ml import DecisionTreeClassifier, LogisticRegression
 
 
+MAX_CSV_BYTES = 32 * 1024 * 1024
+
+
 def _load_table(text, target, exclusions, group_by, time_column=None):
     exclusions = frozenset(exclusions)
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
@@ -417,6 +420,18 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=0.25, seed=42,
     }
 
 
+def read_csv_input(source):
+    stream = sys.stdin.buffer if source == "-" else Path(source).open("rb")
+    try:
+        data = stream.read(MAX_CSV_BYTES + 1)
+    finally:
+        if source != "-":
+            stream.close()
+    if len(data) > MAX_CSV_BYTES:
+        raise ValueError("CSV input exceeds 32 MiB; reduce it before auditing")
+    return data
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", help="CSV path, or - for standard input")
@@ -451,7 +466,7 @@ def main(argv=None):
         if value is not None and not 0 <= value <= 1:
             parser.error(f"--{option.replace('_', '-')} must be a finite number from 0 to 1")
     try:
-        data = sys.stdin.buffer.read() if args.csv == "-" else Path(args.csv).read_bytes()
+        data = read_csv_input(args.csv)
         receipt = build_receipt(data, args.target, args.exclude, args.holdout, args.seed, group_by=args.group_by,
                                 time_column=args.time_column, near_duplicate_threshold=args.near_duplicate_threshold)
         failures = []

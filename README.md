@@ -18,7 +18,7 @@ For your own CSV:
 python audit.py tickets.csv --target escalated --exclude ticket_id --exclude resolved_at --seed 42
 ```
 
-Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error. Use a fresh output path for each run; the CLI will not overwrite an existing file.
+Standard output is JSON unless you pass `--output`. Use `-` instead of a filename to read CSV from standard input. Inputs are limited to 32 MiB in both modes. Input needs a header, exactly two nonempty target labels, finite numeric feature columns, and at least two distinct feature groups per class. Use `--exclude` for identifiers, free text, and fields unavailable at prediction time. Invalid input exits with code 2 and an error on standard error. Use a fresh output path for each run; the CLI will not overwrite an existing file.
 
 ## Optional CI quality gate
 
