@@ -383,6 +383,14 @@ def score(y, predicted, classes):
             "confusion_matrix": counts.tolist(), "per_class": per_class}
 
 
+def partition_fingerprint(train, holdout):
+    digest = hashlib.sha256(b"tabular-model-audit/partition/v1\0")
+    for rows in (train, holdout):
+        digest.update(len(rows).to_bytes(8, "little"))
+        digest.update(np.asarray(rows, dtype="<u8").tobytes())
+    return digest.hexdigest()
+
+
 def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42, *, group_by=None,
                   time_column=None, near_duplicate_threshold=None, holdout_start=None):
     fixed_cutoff = None
@@ -449,7 +457,7 @@ def build_receipt(csv_bytes, target, exclusions=(), test_fraction=None, seed=42,
         "schema_version": 1, "input_sha256": hashlib.sha256(csv_bytes).hexdigest(),
         "target": target, "classes": classes, "seed": seed, "target_holdout_fraction": test_fraction,
         "rows": {"total": len(y), "training": len(train), "holdout": len(test)},
-        "split": {**split_details,
+        "split": {**split_details, "partition_sha256": partition_fingerprint(train, test),
                   "duplicate_groups": duplicate_groups, "identical_feature_groups_crossing": len(crossings),
                   "training_per_class": dict(zip(classes, np.bincount(y[train], minlength=2).tolist())),
                   "holdout_per_class": dict(zip(classes, np.bincount(y[test], minlength=2).tolist()))},

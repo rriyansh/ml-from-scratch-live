@@ -85,6 +85,20 @@ cutoff rather than silently moving it.
 
 `--near-duplicate-threshold` checks only cross-split pairs after leakage-column exclusion and training-only scaling. Distance is root-mean-square across retained feature differences; exact matches are counted separately. Large inputs choose a sorted training feature with fewer projection ties among sampled training rows and check up to eight closest candidates on that projection per queried holdout row, at most 50,000 pairs or roughly 2 million feature-distance components. If the budget cannot cover every holdout row, the seed selects which rows to check. Ties in the indexed feature and its limited neighborhood can hide neighbors. The receipt shows coverage, flags, and up to ten examples using one-based data-record positions (excluding the header and blank rows). A flag is a review signal, not proof of leakage. `none_in_sample` does not rule out unsampled neighbors. Choose the distance for your domain; there is no universal cutoff. These checks report findings without changing the exit code by default. Add `--fail-on-leakage` to exit 1 after emitting the receipt when either check flags a cross-split match. This independent gate does not turn a partial scan into proof that no unseen matches exist.
 
+## Compare audit receipts in CI
+
+```sh
+python compare_receipts.py baseline.json candidate.json --model logistic_regression --max-macro-f1-drop 0.02
+```
+
+This compares the selected model on the **same** input bytes, target, ordered
+classes, split protocol, exact training/holdout records, and feature set.
+It prints the macro-F1 change as JSON and exits 1 if the drop exceeds the
+allowance (absolute points on the 0–1 scale, default 0). Exit 2 means the
+receipts are invalid or incomparable; no metric delta is reported. Older
+receipts without a partition fingerprint must be regenerated using the
+current auditor. The fingerprint does not expose row values or entity IDs.
+
 ## How the audit works
 
 1. Validate the file and record its SHA-256 digest, requested holdout fraction, and seed.
