@@ -429,6 +429,8 @@ def main(argv=None):
                         help="require an absolute holdout macro-F1 gain over majority (0–1)")
     parser.add_argument("--min-class-recall", type=float, metavar="SCORE",
                         help="require recall of at least SCORE (0–1) for each holdout class")
+    parser.add_argument("--fail-on-leakage", action="store_true",
+                        help="exit 1 when a cross-split exact or near-duplicate is flagged")
     parser.add_argument("--gate-model", choices=("logistic_regression", "decision_tree", "majority"),
                         help="model for the quality gates (default: logistic_regression)")
     args = parser.parse_args(argv)
@@ -471,6 +473,18 @@ def main(argv=None):
                                         f"{args.min_class_recall:.6g}")
             gate["passed"] = not failures
             receipt["quality_gate"] = gate
+        if args.fail_on_leakage:
+            split = receipt["split"]
+            exact = split["identical_feature_groups_crossing"]
+            near = split.get("near_duplicate_check")
+            near_count = near["near_duplicate_pairs_found"] if near is not None else None
+            if exact:
+                failures.append(f"cross-split exact feature groups found: {exact}")
+            if near_count:
+                failures.append(f"cross-split near-duplicate pairs found: {near_count}")
+            receipt["leakage_gate"] = {"passed": not (exact or near_count),
+                                       "exact_groups_found": exact, "near_pairs_found": near_count,
+                                       "near_check_status": near["status"] if near is not None else "not_requested"}
         result = json.dumps(receipt, indent=2, allow_nan=False) + "\n"
         if args.output:
             try:

@@ -39,6 +39,25 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_leakage_gate_reports_flagged_matches_and_preserves_receipt(self):
+        args = [sys.executable, "audit.py", "-", "--target", "target", "--exclude", "entity",
+                "--time-column", "observed", "--near-duplicate-threshold", ".01", "--holdout", ".2"]
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                result = subprocess.run(args + (["--fail-on-leakage"] if enabled else []),
+                                        input=TEMPORAL, capture_output=True)
+                self.assertEqual(result.returncode, int(enabled))
+                receipt = json.loads(result.stdout)
+                if enabled:
+                    self.assertEqual(receipt["leakage_gate"], {"passed": False, "exact_groups_found": 1,
+                                     "near_pairs_found": 1, "near_check_status": "potential_leakage"})
+                else:
+                    self.assertNotIn("leakage_gate", receipt)
+        clean = subprocess.run([sys.executable, "audit.py", "-", "--target", "target", "--fail-on-leakage"],
+                               input=INPUT, capture_output=True)
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.assertTrue(json.loads(clean.stdout)["leakage_gate"]["passed"])
+
     def test_scaling_preserves_tiny_and_huge_training_variation(self):
         train = np.array([[-1e-200, -1e200, 4], [1e-200, 1e200, 4]])
         fit, holdout = scale_from_train(train, np.array([[.5e-200, .5e200, 6]]))
