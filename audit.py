@@ -297,11 +297,38 @@ def label_copies(train_x, train_y):
 def scale_from_train(train_x, test_x):
     """Apply only training means and standard deviations to both partitions."""
     with np.errstate(over="ignore", invalid="ignore"):
-        mean = train_x.mean(axis=0)
-        std = train_x.std(axis=0)
-        scale = np.where(std == 0, 1, std)
-        a, b = (train_x - mean) / scale, (test_x - mean) / scale
-    if not all(np.isfinite(v).all() for v in (mean, scale, a, b)):
+        # Retain ordinary NumPy scaling where its original-unit operations
+        # are reliable, then normalize only unsafe columns below.
+        direct_mean = train_x.mean(axis=0)
+        direct_std = train_x.std(axis=0)
+        constant = np.all(train_x == train_x[0], axis=0)
+        reliable = np.isfinite(direct_mean) & np.isfinite(direct_std) & ((direct_std > 0) | constant)
+
+        # Stabilize variance without learning any scale from held-out values.
+        magnitude = np.max(np.abs(train_x), axis=0)
+        safe_magnitude = np.where(magnitude == 0, 1, magnitude)
+        normalized = train_x / safe_magnitude
+        offset = normalized.mean(axis=0)
+        std = normalized.std(axis=0)
+        active = std > 0
+        a = np.zeros_like(normalized)
+        b = np.empty(test_x.shape, dtype=float)
+        a[:, active] = (normalized[:, active] - offset[active]) / std[active]
+        # Subtract the original-unit offset first when representable to
+        # preserve small differences between similarly large values.
+        mean = offset[active] * safe_magnitude[active]
+        delta = test_x[:, active] - mean
+        delta_scaled = np.where(np.isfinite(delta), delta / safe_magnitude[active],
+                                test_x[:, active] / safe_magnitude[active] - offset[active])
+        b[:, active] = delta_scaled / std[active]
+        b[:, ~active] = test_x[:, ~active] - train_x[0, ~active]
+        scale = np.where(direct_std[reliable] == 0, 1, direct_std[reliable])
+        direct_a = (train_x[:, reliable] - direct_mean[reliable]) / scale
+        direct_b = (test_x[:, reliable] - direct_mean[reliable]) / scale
+        finite = np.isfinite(direct_a).all(axis=0) & np.isfinite(direct_b).all(axis=0)
+        cols = np.flatnonzero(reliable)[finite]
+        a[:, cols], b[:, cols] = direct_a[:, finite], direct_b[:, finite]
+    if not (np.isfinite(a).all() and np.isfinite(b).all()):
         raise ValueError("features exceed safe numerical scale; rescale values before auditing")
     return a, b
 

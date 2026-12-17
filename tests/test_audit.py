@@ -39,6 +39,12 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_scaling_preserves_tiny_and_huge_training_variation(self):
+        train = np.array([[-1e-200, -1e200, 4], [1e-200, 1e200, 4]])
+        fit, holdout = scale_from_train(train, np.array([[.5e-200, .5e200, 6]]))
+        np.testing.assert_allclose(fit, [[-1, -1, 0], [1, 1, 0]])
+        np.testing.assert_allclose(holdout, [[.5, .5, 2]])
+
     def test_temporal_chooses_nearest_entity_safe_cut(self):
         data = (b"x,time,entity,y\n1,2026-01-01,a,no\n2,2026-01-02,b,yes\n"
                 b"3,2026-01-03,c,no\n4,2026-01-04,shared,yes\n"
