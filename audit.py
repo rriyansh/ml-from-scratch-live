@@ -261,18 +261,20 @@ def near_duplicate_sample(train_x, test_x, raw_train, raw_test, train, test, thr
         holdout = (np.arange(len(test)) if queries == len(test)
                    else np.sort(np.random.default_rng(seed).choice(len(test), queries, replace=False, shuffle=False)))
         projection = train_x[order, axis]
-        insertion = np.searchsorted(projection, test_x[holdout, axis], side="left")
-        if len(train) == 1:
-            candidates = np.zeros((queries, 1), dtype=int)
-        elif width == 1:
-            lower = insertion.clip(1, len(train) - 1)
-            left, right = lower - 1, lower
-            nearest = np.where(np.abs(test_x[holdout, axis] - projection[left])
-                               <= np.abs(projection[right] - test_x[holdout, axis]), left, right)
-            candidates = nearest[:, None]
-        else:
-            starts = np.clip(insertion - width // 2, 0, len(train) - width)
-            candidates = starts[:, None] + np.arange(width)
+        projected_queries = test_x[holdout, axis]
+        right = np.searchsorted(projection, projected_queries, side="left")
+        left = right - 1
+        candidates = np.empty((queries, width), dtype=int)
+        # Merge the two sorted sides by distance; a symmetric slice around
+        # insertion spends half its budget on the far side of a large gap.
+        with np.errstate(over="ignore"):
+            for slot in range(width):
+                left_gap = projected_queries - projection[left.clip(0, len(train) - 1)]
+                right_gap = projection[right.clip(0, len(train) - 1)] - projected_queries
+                take_left = (left >= 0) & ((right == len(train)) | (left_gap <= right_gap))
+                candidates[:, slot] = np.where(take_left, left, right)
+                left -= take_left
+                right += ~take_left
         sampled = (order[candidates] * len(test) + holdout[:, None]).ravel()
         strategy = "sorted_feature_candidates"
     sample_size = len(sampled)

@@ -39,6 +39,23 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_near_duplicate_cli_does_not_spend_half_its_budget_across_a_gap(self):
+        rows = ["projected,other,observed,target"]
+        rows.extend(f"{-i / 1000},{0 if i == 6 else 50},2026-01-01,{i % 2}"
+                    for i in range(1, 126))
+        rows.extend(f"{100 + i},50,2026-01-01,{i % 2}" for i in range(125))
+        rows.extend(f"{0 if i == 100 else 1000 + i},0,2026-01-02,{i % 2}" for i in range(250))
+        run = subprocess.run(
+            [sys.executable, "audit.py", "-", "--target", "target", "--time-column", "observed",
+             "--near-duplicate-threshold", ".0001", "--fail-on-leakage"],
+            input=("\n".join(rows) + "\n").encode(), capture_output=True,
+        )
+        self.assertEqual(run.returncode, 1, run.stderr)
+        near = json.loads(run.stdout)["split"]["near_duplicate_check"]
+        self.assertTrue(near["sampled"])
+        self.assertEqual(near["near_duplicate_pairs_found"], 1)
+        self.assertEqual((near["examples"][0]["training_row"], near["examples"][0]["holdout_row"]), (6, 351))
+
     def test_near_duplicate_rms_uses_finite_normalized_coordinate_gaps(self):
         train_x = np.array([[1.2e308, 0., 0., 0.]])
         test_x = np.array([[-1.2e308, 0., 0., 0.]])
