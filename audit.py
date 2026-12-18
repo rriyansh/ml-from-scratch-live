@@ -4,7 +4,9 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -504,6 +506,17 @@ def read_csv_input(source):
     return data
 
 
+def write_new_receipt(path, content):
+    """Publish a complete receipt without replacing an existing path."""
+    with tempfile.TemporaryDirectory(prefix=".audit-receipt-", dir=path.parent) as directory:
+        staged = Path(directory) / "receipt.json"
+        staged.write_text(content, encoding="utf-8")
+        try:
+            os.link(staged, path)
+        except FileExistsError as exc:
+            raise ValueError(f"refusing to overwrite existing output: {path}") from exc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", help="CSV path, or - for standard input")
@@ -602,11 +615,7 @@ def main(argv=None):
                                        "near_check_status": near["status"] if near is not None else "not_requested"}
         result = json.dumps(receipt, indent=2, allow_nan=False) + "\n"
         if args.output:
-            try:
-                with args.output.open("x", encoding="utf-8") as handle:
-                    handle.write(result)
-            except FileExistsError as exc:
-                raise ValueError(f"refusing to overwrite existing output: {args.output}") from exc
+            write_new_receipt(args.output, result)
         else:
             sys.stdout.write(result)
         if failures:
