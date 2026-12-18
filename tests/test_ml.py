@@ -88,6 +88,13 @@ class LogisticTests(unittest.TestCase):
 
 
 class ClusterTests(unittest.TestCase):
+    def test_kmeans_centroid_does_not_overflow_for_equivalent_large_points(self):
+        with np.errstate(over="raise"):
+            model = KMeans(clusters=1).fit([[1e308, 0], [1e308, 2]])
+        np.testing.assert_array_equal(model.centers_, [[1e308, 1]])
+        self.assertEqual(model.inertia_, 2)
+
+
     def test_kmeans_refuses_infinite_inertia_without_replacing_previous_fit(self):
         model = KMeans(clusters=1).fit([[-1.], [1.]])
         original = model.centers_.copy()

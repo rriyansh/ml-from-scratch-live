@@ -58,7 +58,9 @@ class KMeans:
             for j in range(self.clusters):
                 members = X[labels == j]
                 if len(members):
-                    updated[j] = members.mean(axis=0)
+                    # Sum offsets around the current center. A direct sum can
+                    # overflow even when points and their centroid are finite.
+                    updated[j] = centers[j] + (members - centers[j]).mean(axis=0)
                 else:
                     farthest = nearest.argmax()
                     updated[j] = X[farthest]
