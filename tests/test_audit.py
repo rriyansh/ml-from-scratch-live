@@ -39,6 +39,27 @@ TEMPORAL = b"""x,observed,entity,target
 
 
 class AuditTests(unittest.TestCase):
+    def test_receipt_write_failure_leaves_no_destination_and_can_retry(self):
+        from audit import write_new_receipt
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "receipt.json"
+            original = Path.write_text
+
+            def partial_write(path, content, **kwargs):
+                original(path, "{", **kwargs)
+                raise OSError("simulated interrupted receipt write")
+
+            with patch.object(Path, "write_text", partial_write):
+                with self.assertRaisesRegex(OSError, "interrupted receipt write"):
+                    write_new_receipt(output, '{"schema_version": 1}')
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            write_new_receipt(output, '{"schema_version": 1}')
+            with self.assertRaisesRegex(ValueError, "refusing to overwrite"):
+                write_new_receipt(output, "{}")
+            self.assertEqual(json.loads(output.read_text()), {"schema_version": 1})
+            self.assertEqual(list(Path(directory).iterdir()), [output])
+
     def test_cli_feature_drift_uses_training_reference_and_retained_features(self):
         header = "stable,shifted,flat,post_status,entity,observed,target"
         rows = [header]
