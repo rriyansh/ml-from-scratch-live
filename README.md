@@ -101,6 +101,17 @@ receipts are invalid or incomparable; no metric delta is reported. Older
 receipts without a partition fingerprint must be regenerated using the
 current auditor. The fingerprint does not expose row values or entity IDs.
 
+To verify the comparison setup itself before changing a model, create two
+receipts from the bundled fixture and compare them with a zero-drop budget.
+The command should pass with a macro-F1 delta of zero:
+
+```sh
+run_dir=$(mktemp -d)
+python audit.py examples/support-escalation.csv --target escalated --output "$run_dir/baseline.json"
+python audit.py examples/support-escalation.csv --target escalated --output "$run_dir/repeat.json"
+python compare_receipts.py "$run_dir/baseline.json" "$run_dir/repeat.json" --model logistic_regression
+```
+
 ## Inspect feature drift across the split
 
 ```sh
